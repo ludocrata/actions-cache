@@ -1,0 +1,81 @@
+name: 'Actions Cache (Local / Mounted FS)'
+description: 'Single-step GitHub Actions cache backed by a local or mounted shared directory (NFS, Kubernetes PVC, host volume).'
+author: 'ludocrata'
+branding:
+  icon: 'hard-drive'
+  color: 'green'
+
+inputs:
+  directory:
+    description: 'Base directory path on the runner or mounted shared volume.'
+    required: true
+  prefix:
+    description: 'Optional subdirectory prefix inside the cache directory.'
+    required: false
+    default: ''
+  max-age:
+    description: 'Optional maximum age for valid cache entries (Go duration, e.g. "168h").'
+    required: false
+    default: ''
+  path:
+    description: 'Newline-separated list of files, directories, or glob patterns to cache and restore.'
+    required: true
+  key:
+    description: 'Primary cache key to restore and save.'
+    required: true
+  restore-keys:
+    description: 'Ordered newline-separated prefix keys used for fallback matching.'
+    required: false
+    default: ''
+  working-directory:
+    description: 'Base directory used to resolve relative paths.'
+    required: false
+    default: ''
+  compression:
+    description: 'Archive compression algorithm: "zstd" (default), "gzip", or "none".'
+    required: false
+    default: 'zstd'
+  save:
+    description: 'Conditional boolean controlling whether post-job save runs.'
+    required: false
+    default: 'true'
+  force-save:
+    description: 'Overwrite the cache entry on save even if the primary key was an exact hit.'
+    required: false
+    default: 'false'
+  lookup-only:
+    description: 'Only check whether a cache entry exists without restoring or saving.'
+    required: false
+    default: 'false'
+  fail-on-cache-miss:
+    description: 'Fail the step if neither key nor restore-keys match.'
+    required: false
+    default: 'false'
+  binary-path:
+    description: 'Optional path to a pre-installed actions-cache Go binary.'
+    required: false
+    default: ''
+  binary-version:
+    description: 'Optional release version of the actions-cache Go binary.'
+    required: false
+    default: ''
+  github-token:
+    description: 'Optional GitHub token for downloading release binaries.'
+    required: false
+    default: ''
+
+outputs:
+  cache-hit:
+    description: '"true" if an exact match was found for the primary key, otherwise "false".'
+  cache-matched-key:
+    description: 'Key of the matched cache entry, or empty on miss.'
+  cache-primary-key:
+    description: 'Primary key passed to the action.'
+  cache-restored:
+    description: '"true" if any cache entry was matched/restored.'
+
+runs:
+  using: 'node24'
+  main: '../dist/local-main.cjs'
+  post: '../dist/local-post.cjs'
+  post-if: 'success()'

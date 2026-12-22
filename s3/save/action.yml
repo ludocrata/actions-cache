@@ -1,0 +1,81 @@
+name: 'Actions Cache Save (S3)'
+description: 'Save-only GitHub Actions cache backed by AWS S3 or S3-compatible object storage.'
+author: 'ludocrata'
+branding:
+  icon: 'upload'
+  color: 'orange'
+
+inputs:
+  bucket:
+    description: 'S3 bucket name.'
+    required: true
+  prefix:
+    description: 'Optional folder prefix inside the S3 bucket.'
+    required: false
+    default: ''
+  region:
+    description: 'AWS region.'
+    required: false
+    default: ''
+  endpoint:
+    description: 'Optional custom S3-compatible endpoint URL.'
+    required: false
+    default: ''
+  force-path-style:
+    description: 'Use path-style addressing.'
+    required: false
+    default: 'false'
+  access-key-id:
+    description: 'Optional static AWS access key ID fallback.'
+    required: false
+    default: ''
+  secret-access-key:
+    description: 'Optional static AWS secret access key fallback.'
+    required: false
+    default: ''
+  session-token:
+    description: 'Optional AWS session token fallback.'
+    required: false
+    default: ''
+  path:
+    description: 'Newline-separated list of files, directories, or glob patterns to cache.'
+    required: true
+  key:
+    description: 'Cache key to save.'
+    required: true
+  working-directory:
+    description: 'Base directory used to resolve relative paths.'
+    required: false
+    default: ''
+  compression:
+    description: 'Archive compression algorithm: "zstd" (default), "gzip", or "none".'
+    required: false
+    default: 'zstd'
+  save:
+    description: 'Conditional boolean controlling whether save executes.'
+    required: false
+    default: 'true'
+  force-save:
+    description: 'Overwrite the cache entry even if the key already exists.'
+    required: false
+    default: 'false'
+  binary-path:
+    description: 'Optional path to a pre-installed actions-cache Go binary.'
+    required: false
+    default: ''
+  binary-version:
+    description: 'Optional release version of the actions-cache Go binary.'
+    required: false
+    default: ''
+  github-token:
+    description: 'Optional GitHub token for downloading release binaries.'
+    required: false
+    default: ''
+
+outputs:
+  cache-saved:
+    description: '"true" if the cache archive was uploaded, otherwise "false".'
+
+runs:
+  using: 'node24'
+  main: '../../dist/s3-save.cjs'

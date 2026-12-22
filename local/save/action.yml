@@ -1,0 +1,57 @@
+name: 'Actions Cache Save (Local / Mounted FS)'
+description: 'Save-only GitHub Actions cache backed by a local or mounted shared directory.'
+author: 'ludocrata'
+branding:
+  icon: 'upload'
+  color: 'green'
+
+inputs:
+  directory:
+    description: 'Base directory path on the runner or mounted shared volume.'
+    required: true
+  prefix:
+    description: 'Optional subdirectory prefix inside the cache directory.'
+    required: false
+    default: ''
+  path:
+    description: 'Newline-separated list of files, directories, or glob patterns to cache.'
+    required: true
+  key:
+    description: 'Cache key to save.'
+    required: true
+  working-directory:
+    description: 'Base directory used to resolve relative paths.'
+    required: false
+    default: ''
+  compression:
+    description: 'Archive compression algorithm: "zstd" (default), "gzip", or "none".'
+    required: false
+    default: 'zstd'
+  save:
+    description: 'Conditional boolean controlling whether save executes.'
+    required: false
+    default: 'true'
+  force-save:
+    description: 'Overwrite the cache entry even if the key already exists.'
+    required: false
+    default: 'false'
+  binary-path:
+    description: 'Optional path to a pre-installed actions-cache Go binary.'
+    required: false
+    default: ''
+  binary-version:
+    description: 'Optional release version of the actions-cache Go binary.'
+    required: false
+    default: ''
+  github-token:
+    description: 'Optional GitHub token for downloading release binaries.'
+    required: false
+    default: ''
+
+outputs:
+  cache-saved:
+    description: '"true" if the cache archive was saved, otherwise "false".'
+
+runs:
+  using: 'node24'
+  main: '../../dist/local-save.cjs'

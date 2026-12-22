@@ -1,0 +1,101 @@
+name: 'Actions Cache (GCS)'
+description: 'Single-step GitHub Actions cache backed by Google Cloud Storage (HTTPS/HTTP2 and official gRPC/DirectPath).'
+author: 'ludocrata'
+branding:
+  icon: 'archive'
+  color: 'blue'
+
+inputs:
+  bucket:
+    description: 'Google Cloud Storage bucket name.'
+    required: true
+  prefix:
+    description: 'Optional folder prefix inside the GCS bucket (e.g. "ci/caches").'
+    required: false
+    default: ''
+  transport:
+    description: 'GCS wire transport: "auto" (gRPC with HTTPS fallback), "grpc" (DirectPath-capable), or "https" (JSON/REST over HTTP/2).'
+    required: false
+    default: 'auto'
+  endpoint:
+    description: 'Optional custom GCS endpoint URL (e.g., Private Service Connect or fake-gcs-server).'
+    required: false
+    default: ''
+  credentials-json:
+    description: 'Optional inline GCP credentials JSON fallback (ambient ADC / Workload Identity Federation is used by default).'
+    required: false
+    default: ''
+  credentials-file:
+    description: 'Optional path to a GCP credentials JSON file fallback.'
+    required: false
+    default: ''
+  insecure-no-auth:
+    description: 'Disable authentication (only for local emulators such as fake-gcs-server).'
+    required: false
+    default: 'false'
+  chunk-size:
+    description: 'Optional GCS upload chunk size in bytes.'
+    required: false
+    default: ''
+  path:
+    description: 'Newline-separated list of files, directories, or glob patterns (supports ~ and !exclusions) to cache and restore.'
+    required: true
+  key:
+    description: 'Primary cache key to restore and save.'
+    required: true
+  restore-keys:
+    description: 'Ordered newline-separated prefix keys used for fallback matching when the primary key misses.'
+    required: false
+    default: ''
+  working-directory:
+    description: 'Base directory used to resolve relative paths.'
+    required: false
+    default: ''
+  compression:
+    description: 'Archive compression algorithm: "zstd" (default), "gzip", or "none".'
+    required: false
+    default: 'zstd'
+  save:
+    description: 'Conditional boolean controlling whether post-job save runs (e.g. "${{ github.event_name != '\''pull_request'\'' }}").'
+    required: false
+    default: 'true'
+  force-save:
+    description: 'Overwrite the cache entry on save even if the primary key was an exact hit.'
+    required: false
+    default: 'false'
+  lookup-only:
+    description: 'Only check whether a cache entry exists without downloading or saving.'
+    required: false
+    default: 'false'
+  fail-on-cache-miss:
+    description: 'Fail the step if neither key nor restore-keys match.'
+    required: false
+    default: 'false'
+  binary-path:
+    description: 'Optional path to a pre-installed actions-cache Go binary.'
+    required: false
+    default: ''
+  binary-version:
+    description: 'Optional release version of the actions-cache Go binary to download.'
+    required: false
+    default: ''
+  github-token:
+    description: 'Optional GitHub token for downloading release binaries from private repositories.'
+    required: false
+    default: ''
+
+outputs:
+  cache-hit:
+    description: '"true" if an exact match was found for the primary key, otherwise "false".'
+  cache-matched-key:
+    description: 'Key of the cache entry that matched (exact or restore-keys fallback), or empty on miss.'
+  cache-primary-key:
+    description: 'Primary key passed to the action.'
+  cache-restored:
+    description: '"true" if any cache entry (exact or fallback) was matched/restored.'
+
+runs:
+  using: 'node24'
+  main: '../dist/gcs-main.cjs'
+  post: '../dist/gcs-post.cjs'
+  post-if: 'success()'

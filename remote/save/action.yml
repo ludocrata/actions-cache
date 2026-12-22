@@ -1,0 +1,85 @@
+name: 'Actions Cache Save (Remote)'
+description: 'Save-only GitHub Actions cache backed by HTTP, WebDAV, or Bazel Remote Cache (HTTP & gRPC).'
+author: 'ludocrata'
+branding:
+  icon: 'upload'
+  color: 'purple'
+
+inputs:
+  protocol:
+    description: 'Remote protocol: "http", "webdav", "bazel-http", or "bazel-grpc".'
+    required: false
+    default: 'http'
+  endpoint:
+    description: 'Remote cache endpoint URL.'
+    required: true
+  prefix:
+    description: 'Optional key namespace/folder prefix.'
+    required: false
+    default: ''
+  instance-name:
+    description: 'Optional Bazel Remote Execution instance name.'
+    required: false
+    default: ''
+  bearer-token:
+    description: 'Optional Bearer authentication token.'
+    required: false
+    default: ''
+  username:
+    description: 'Optional HTTP Basic authentication username.'
+    required: false
+    default: ''
+  password:
+    description: 'Optional HTTP Basic authentication password.'
+    required: false
+    default: ''
+  headers-json:
+    description: 'Optional JSON object of additional HTTP headers or gRPC metadata.'
+    required: false
+    default: ''
+  tls:
+    description: 'TLS mode for bazel-grpc: "auto", "true", or "false".'
+    required: false
+    default: 'auto'
+  path:
+    description: 'Newline-separated list of files, directories, or glob patterns to cache.'
+    required: true
+  key:
+    description: 'Cache key to save.'
+    required: true
+  working-directory:
+    description: 'Base directory used to resolve relative paths.'
+    required: false
+    default: ''
+  compression:
+    description: 'Archive compression algorithm: "zstd" (default), "gzip", or "none".'
+    required: false
+    default: 'zstd'
+  save:
+    description: 'Conditional boolean controlling whether save executes.'
+    required: false
+    default: 'true'
+  force-save:
+    description: 'Overwrite the cache entry even if the key already exists.'
+    required: false
+    default: 'false'
+  binary-path:
+    description: 'Optional path to a pre-installed actions-cache Go binary.'
+    required: false
+    default: ''
+  binary-version:
+    description: 'Optional release version of the actions-cache Go binary.'
+    required: false
+    default: ''
+  github-token:
+    description: 'Optional GitHub token for downloading release binaries.'
+    required: false
+    default: ''
+
+outputs:
+  cache-saved:
+    description: '"true" if the cache archive was uploaded, otherwise "false".'
+
+runs:
+  using: 'node24'
+  main: '../../dist/remote-save.cjs'

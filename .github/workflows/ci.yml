@@ -1,0 +1,200 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Setup Go
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install TypeScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Lint and format check
+        run: pnpm run lint
+
+      - name: Verify committed dist/ bundles match rebuilt output
+        run: |
+          pnpm run bundle
+          if [[ -n "$(git status --porcelain -- dist/)" ]]; then
+            echo "::error::Committed dist/ bundles do not match rebuilt output. Run 'pnpm run bundle' and commit."
+            git status --short -- dist/
+            exit 1
+          fi
+
+      - name: Run TypeScript test suite with coverage gate
+        run: pnpm run test:coverage
+
+      - name: Run Go vet and race-detected unit tests
+        run: |
+          go vet ./...
+          go test -race ./...
+
+  emulated-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+
+      - name: Build actions-cache Go binary
+        run: go build -o /tmp/actions-cache ./cmd/actions-cache
+
+      - name: Start emulator containers (fake-gcs-server, MinIO, bazel-remote)
+        run: |
+          docker run -d --name gcs-emu -p 14443:4443 \
+            fsouza/fake-gcs-server:latest -scheme http -port 4443 -external-url http://127.0.0.1:14443
+
+          docker run -d --name minio-emu -p 19000:9000 \
+            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
+            minio/minio:latest server /data
+
+          docker run -d --name bazel-remote-emu -p 8080:8080 -p 9092:9092 \
+            buchgr/bazel-remote-cache:latest --max_size=1 --dir=/data
+
+          echo "S3_EMU_URL=http://127.0.0.1:19000" >> "$GITHUB_ENV"
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:14443/storage/v1/b >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -sf -X POST -H 'Content-Type: application/json' \
+            -d '{"name":"actions-cache-test"}' \
+            http://127.0.0.1:14443/storage/v1/b >/dev/null
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:19000/minio/health/live >/dev/null; then break; fi
+            sleep 1
+          done
+          docker run --rm --network host \
+            -e MC_HOST_local="http://minioadmin:minioadmin@127.0.0.1:19000" \
+            minio/mc:latest mb --ignore-existing local/actions-cache-test
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8080/status >/dev/null; then break; fi
+            sleep 1
+          done
+
+      - name: Run Go emulator integration tests (fake-gcs-server & MinIO)
+        env:
+          GCS_EMULATOR_ENDPOINT: http://127.0.0.1:14443/storage/v1/
+          GCS_EMULATOR_BUCKET: actions-cache-test
+          S3_EMULATOR_ENDPOINT: ${{ env.S3_EMU_URL }}
+          S3_EMULATOR_BUCKET: actions-cache-test
+          S3_EMULATOR_ACCESS_KEY: minioadmin
+          S3_EMULATOR_SECRET_KEY: minioadmin
+        run: go test -race -v ./internal/backend/gcs/... ./internal/backend/s3/...
+
+      - name: Prepare test payload
+        run: |
+          mkdir -p /tmp/payload
+          echo "hello-from-ci-${GITHUB_RUN_ID}" > /tmp/payload/data.txt
+
+      - name: E2E test ./gcs sub-action against fake-gcs-server (save + restore)
+        uses: ./gcs/save
+        with:
+          bucket: actions-cache-test
+          prefix: e2e
+          transport: https
+          endpoint: http://127.0.0.1:14443/storage/v1/
+          insecure-no-auth: 'true'
+          key: gcs-e2e-${{ github.run_id }}-v1
+          path: /tmp/payload
+          binary-path: /tmp/actions-cache
+
+      - name: Remove payload and restore via ./gcs/restore (restore-keys fallback)
+        run: rm -rf /tmp/payload
+
+      - name: Restore from fake-gcs-server
+        id: gcs_restore
+        uses: ./gcs/restore
+        with:
+          bucket: actions-cache-test
+          prefix: e2e
+          transport: https
+          endpoint: http://127.0.0.1:14443/storage/v1/
+          insecure-no-auth: 'true'
+          key: gcs-e2e-${{ github.run_id }}-v2
+          restore-keys: |
+            gcs-e2e-${{ github.run_id }}-
+          binary-path: /tmp/actions-cache
+
+      - name: Verify GCS restored payload
+        run: |
+          test "${{ steps.gcs_restore.outputs.cache-restored }}" = "true"
+          test "${{ steps.gcs_restore.outputs.cache-hit }}" = "false"
+          grep -q "hello-from-ci-${GITHUB_RUN_ID}" /tmp/payload/data.txt
+
+      - name: E2E test ./s3 sub-action against MinIO (single-step + post save)
+        id: s3_step
+        uses: ./s3
+        with:
+          bucket: actions-cache-test
+          prefix: e2e
+          region: us-east-1
+          endpoint: ${{ env.S3_EMU_URL }}
+          force-path-style: 'true'
+          access-key-id: minioadmin
+          secret-access-key: minioadmin
+          key: s3-e2e-${{ github.run_id }}
+          path: /tmp/payload
+          save: 'true'
+          binary-path: /tmp/actions-cache
+
+      - name: E2E test ./remote sub-action against bazel-remote (bazel-http & bazel-grpc)
+        uses: ./remote/save
+        with:
+          protocol: bazel-http
+          endpoint: http://127.0.0.1:8080
+          prefix: e2e
+          key: bazel-http-${{ github.run_id }}
+          path: /tmp/payload
+          binary-path: /tmp/actions-cache
+
+      - name: E2E test ./remote/save (bazel-grpc)
+        uses: ./remote/save
+        with:
+          protocol: bazel-grpc
+          endpoint: grpc://127.0.0.1:9092
+          prefix: e2e
+          key: bazel-grpc-${{ github.run_id }}
+          path: /tmp/payload
+          binary-path: /tmp/actions-cache
+
+      - name: E2E test ./local single-step action with conditional save=false
+        uses: ./local
+        with:
+          directory: /tmp/local-cache-store
+          key: local-pr-skip-${{ github.run_id }}
+          path: /tmp/payload
+          save: 'false'
+          binary-path: /tmp/actions-cache
