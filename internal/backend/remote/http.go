@@ -16,7 +16,9 @@ import (
 	"strings"
 	"time"
 
+	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/ludocrata/actions-cache/internal/backend"
+	"google.golang.org/protobuf/proto"
 )
 
 // Protocol identifies the remote cache transport protocol.
@@ -353,8 +355,23 @@ func (s *httpStore) putBazelHTTP(ctx context.Context, key string, r io.Reader) e
 	if err != nil {
 		return err
 	}
+	arBytes, err := proto.Marshal(&repb.ActionResult{
+		OutputFiles: []*repb.OutputFile{
+			{
+				Path: "archive.cache",
+				Digest: &repb.Digest{
+					Hash:      digest,
+					SizeBytes: n,
+				},
+			},
+		},
+		StdoutRaw: recBytes,
+	})
+	if err != nil {
+		return fmt.Errorf("marshal bazel ActionResult: %w", err)
+	}
 	acURL := s.objectURL("ac/" + s.bazelACKeyHash(key))
-	if err := s.httpPut(ctx, acURL, bytes.NewReader(recBytes), int64(len(recBytes)), "application/json"); err != nil {
+	if err := s.httpPut(ctx, acURL, bytes.NewReader(arBytes), int64(len(arBytes)), "application/octet-stream"); err != nil {
 		return fmt.Errorf("upload bazel AC entry: %w", err)
 	}
 
@@ -381,8 +398,30 @@ func (s *httpStore) getBazelACRecord(ctx context.Context, key string) (bazelACRe
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return bazelACRecord{}, fmt.Errorf("GET %s failed with status %d", acURL, resp.StatusCode)
 	}
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return bazelACRecord{}, fmt.Errorf("read bazel AC record: %w", err)
+	}
+
+	var ar repb.ActionResult
+	if err := proto.Unmarshal(raw, &ar); err == nil {
+		if len(ar.OutputFiles) > 0 && ar.OutputFiles[0].Digest != nil {
+			return bazelACRecord{
+				Key:    key,
+				Digest: ar.OutputFiles[0].Digest.Hash,
+				Size:   ar.OutputFiles[0].Digest.SizeBytes,
+			}, nil
+		}
+		if len(ar.StdoutRaw) > 0 {
+			var rec bazelACRecord
+			if err := json.Unmarshal(ar.StdoutRaw, &rec); err == nil && rec.Digest != "" {
+				return rec, nil
+			}
+		}
+	}
+
 	var rec bazelACRecord
-	if err := json.NewDecoder(resp.Body).Decode(&rec); err != nil {
+	if err := json.Unmarshal(raw, &rec); err != nil {
 		return bazelACRecord{}, fmt.Errorf("decode bazel AC record: %w", err)
 	}
 	return rec, nil
@@ -414,7 +453,18 @@ func (s *httpStore) loadIndexFromURL(ctx context.Context, indexURL string) cache
 	if resp.StatusCode != http.StatusOK {
 		return idx
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&idx)
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return idx
+	}
+	if s.proto == ProtocolBazelHTTP {
+		var ar repb.ActionResult
+		if err := proto.Unmarshal(raw, &ar); err == nil && len(ar.StdoutRaw) > 0 {
+			_ = json.Unmarshal(ar.StdoutRaw, &idx)
+		}
+	} else {
+		_ = json.Unmarshal(raw, &idx)
+	}
 	if idx.Entries == nil {
 		idx.Entries = make(map[string]indexEntry)
 	}
@@ -463,7 +513,11 @@ func (s *httpStore) updateBazelHTTPIndex(ctx context.Context, key string, size i
 	if err != nil {
 		return err
 	}
-	return s.httpPut(ctx, indexURL, bytes.NewReader(data), int64(len(data)), "application/json")
+	arBytes, err := proto.Marshal(&repb.ActionResult{StdoutRaw: data})
+	if err != nil {
+		return err
+	}
+	return s.httpPut(ctx, indexURL, bytes.NewReader(arBytes), int64(len(arBytes)), "application/octet-stream")
 }
 
 type davMultistatus struct {

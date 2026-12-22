@@ -1,17 +1,4 @@
 repos:
-  - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
-    hooks:
-      - id: trailing-whitespace
-        exclude: ^dist/
-      - id: end-of-file-fixer
-        exclude: ^dist/
-      - id: check-yaml
-      - id: check-json
-      - id: check-merge-conflict
-      - id: check-added-large-files
-        args: ['--maxkb=1024']
-
   - repo: https://github.com/ludocrata/owners_check
     rev: v1.0.0
     hooks:

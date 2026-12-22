@@ -20,13 +20,9 @@ jobs:
         with:
           python-version: '3.14'
 
-      - name: Install pre-commit
-        run: python -m pip install --quiet --upgrade pre-commit
-
-      - name: Run standard pre-commit hooks (SHA-1 repos)
-        run: SKIP=owners-check pre-commit run --all-files --show-diff-on-failure
-
-      - name: Run OWNERS pre-commit hook (Git SHA-256 repo)
+      - name: Run pre-commit hooks
         run: |
+          # Required while ludocrata/owners_check uses Git SHA-256 object format
           git config --global init.defaultObjectFormat sha256
-          pre-commit run owners-check --all-files --show-diff-on-failure
+          python -m pip install --quiet --upgrade pre-commit
+          pre-commit run --all-files --show-diff-on-failure
