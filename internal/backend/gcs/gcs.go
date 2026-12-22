@@ -158,11 +158,15 @@ func buildClientOptions(cfg Config, isGRPC bool) ([]option.ClientOption, error) 
 		if cfg.GRPCConnPool > 0 {
 			opts = append(opts, option.WithGRPCConnectionPool(cfg.GRPCConnPool))
 		}
-	} else if cfg.Endpoint != "" && cfg.InsecureNoAuth {
-		// Provide an HTTP/2-capable client for custom HTTP endpoints without auth.
-		tr := http.DefaultTransport.(*http.Transport).Clone()
-		tr.ForceAttemptHTTP2 = true
-		opts = append(opts, option.WithHTTPClient(&http.Client{Transport: tr}))
+	} else if cfg.Endpoint != "" {
+		// Use JSON API for reads against custom endpoints (such as fake-gcs-server)
+		// so object reads resolve under /storage/v1/b/<bucket>/o/<object>?alt=media.
+		opts = append(opts, storage.WithJSONReads())
+		if cfg.InsecureNoAuth {
+			tr := http.DefaultTransport.(*http.Transport).Clone()
+			tr.ForceAttemptHTTP2 = true
+			opts = append(opts, option.WithHTTPClient(&http.Client{Transport: tr}))
+		}
 	}
 
 	return opts, nil

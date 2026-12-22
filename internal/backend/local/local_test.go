@@ -19,7 +19,7 @@ func TestLocalStoreCRUDAndExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New local store: %v", err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	if exists, err := store.Exists(ctx, "node-v1"); err != nil || exists {
 		t.Fatalf("expected missing key, got exists=%v err=%v", exists, err)

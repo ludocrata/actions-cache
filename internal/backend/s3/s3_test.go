@@ -100,7 +100,7 @@ func TestS3InProcessMock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New S3 store: %v", err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	if err := store.Put(ctx, "node-24-a", bytes.NewReader([]byte("s3-alpha")), 8); err != nil {
 		t.Fatalf("Put alpha: %v", err)
@@ -154,7 +154,7 @@ func TestS3EmulatorIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New S3 emulator store: %v", err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	key := "emu-s3-" + time.Now().UTC().Format("20060102150405.000000")
 	payload := []byte("minio s3 integration payload")

@@ -66,7 +66,7 @@ func TestHTTPProtocolCRUDAndPrefixResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	if err := store.Put(ctx, "go-1.27-a", bytes.NewReader([]byte("alpha")), 5); err != nil {
 		t.Fatalf("Put alpha: %v", err)
@@ -150,7 +150,7 @@ func TestWebDAVProtocolCRUDAndPropfind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	if err := store.Put(ctx, "pnpm-1", bytes.NewReader([]byte("one")), 3); err != nil {
 		t.Fatalf("Put pnpm-1: %v", err)
@@ -225,7 +225,7 @@ func TestBazelHTTPProtocolCRUDAndDedup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	payload := []byte("identical-archive-content")
 	if err := store.Put(ctx, "bazel-k1", bytes.NewReader(payload), int64(len(payload))); err != nil {
@@ -342,7 +342,7 @@ func TestBazelGRPCProtocolCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lis.Close()
+	defer func() { _ = lis.Close() }()
 
 	fake := &fakeBazelREAPIServer{
 		blobs: make(map[string][]byte),
@@ -365,7 +365,7 @@ func TestBazelGRPCProtocolCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	payload := []byte("grpc-bytestream-archive-payload")
 	if err := store.Put(ctx, "rust-1.85-a", bytes.NewReader(payload), int64(len(payload))); err != nil {

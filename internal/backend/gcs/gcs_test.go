@@ -164,7 +164,7 @@ func TestGCSHTTPSInProcessMock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New GCS store: %v", err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	if store.Transport() != TransportHTTPS {
 		t.Fatalf("expected auto transport on http:// endpoint to select https, got %q", store.Transport())
@@ -221,7 +221,7 @@ func TestGCSEmulatorIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New GCS emulator store: %v", err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	key := "emu-gcs-" + time.Now().UTC().Format("20060102150405.000000")
 	payload := []byte("fake-gcs-server integration payload")

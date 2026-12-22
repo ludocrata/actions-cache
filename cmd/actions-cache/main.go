@@ -253,7 +253,7 @@ func runRestore(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	res, err := backend.Resolve(ctx, store, primaryKey, restoreKeys)
 	if errors.Is(err, backend.ErrNotFound) {
@@ -341,7 +341,7 @@ func runSave(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	if !forceSave {
 		exists, err := store.Exists(ctx, key)
@@ -367,7 +367,7 @@ func runSave(ctx context.Context, args []string) error {
 		return fmt.Errorf("create temp archive: %w", err)
 	}
 	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
+	defer func() { _ = os.Remove(tmpPath) }()
 
 	stats, err := archive.Pack(tmp, archive.PackOptions{
 		BaseDir:     common.workingDir,

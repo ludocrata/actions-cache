@@ -341,7 +341,7 @@ func copyFileToTar(tw *tar.Writer, fullPath string) error {
 	if err != nil {
 		return fmt.Errorf("open %q: %w", fullPath, err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	if _, err := io.Copy(tw, f); err != nil {
 		return fmt.Errorf("copy %q to tar: %w", fullPath, err)
@@ -391,7 +391,7 @@ func Unpack(r io.Reader, opts UnpackOptions) (UnpackStats, error) {
 		closeReader = gz.Close
 	}
 	if closeReader != nil {
-		defer closeReader()
+		defer func() { _ = closeReader() }()
 	}
 
 	tr := tar.NewReader(tarSrc)

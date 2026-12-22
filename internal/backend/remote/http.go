@@ -202,7 +202,7 @@ func (s *httpStore) headExists(ctx context.Context, targetURL string) (bool, err
 	if err != nil {
 		return false, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, resp.Body)
 
 	if resp.StatusCode == http.StatusNotFound {
@@ -286,7 +286,7 @@ func (s *httpStore) httpPut(ctx context.Context, targetURL string, r io.Reader, 
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("PUT %s failed with status %d: %s", targetURL, resp.StatusCode, strings.TrimSpace(string(body)))
@@ -374,7 +374,7 @@ func (s *httpStore) getBazelACRecord(ctx context.Context, key string) (bazelACRe
 	if err != nil {
 		return bazelACRecord{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
 		return bazelACRecord{}, backend.ErrNotFound
 	}
@@ -410,7 +410,7 @@ func (s *httpStore) loadIndexFromURL(ctx context.Context, indexURL string) cache
 	if err != nil {
 		return idx
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return idx
 	}
@@ -502,7 +502,7 @@ func (s *httpStore) listWebDAV(ctx context.Context, prefix string) ([]backend.Ob
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, nil
 	}
