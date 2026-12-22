@@ -1,0 +1,25 @@
+name: Validate All OWNERS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-slim
+    steps:
+      - name: Sparse checkout OWNERS files
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            **/OWNERS
+          sparse-checkout-cone-mode: false
+
+      - name: Audit all OWNERS files (syntax & cycles)
+        uses: ludocrata/owners_check/validate@v1
+        with:
+          check-access: false

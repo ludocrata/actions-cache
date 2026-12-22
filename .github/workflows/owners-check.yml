@@ -1,0 +1,25 @@
+name: OWNERS Check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+  pull-requests: write
+  statuses: write
+
+jobs:
+  owners:
+    uses: ludocrata/owners_check/.github/workflows/reusable-owners-check.yml@v1
+    with:
+      mode: simple
+      author-counts-as-owner: true
+      validate-owners-on-change: true
+      comment-on-failure: true
+      merge-group-behavior: noop
+      status-context: owners-check

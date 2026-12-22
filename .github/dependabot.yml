@@ -1,0 +1,25 @@
+version: 2
+updates:
+  # Keeps GitHub Actions pinned by commit SHA and updates their trailing `# vX.Y.Z` semver comments
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    commit-message:
+      prefix: 'chore(ci)'
+
+  # Monitors package.json and pnpm-lock.yaml (Dependabot uses the "npm" ecosystem for pnpm)
+  - package-ecosystem: 'npm'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    commit-message:
+      prefix: 'chore(deps)'
+
+  # Monitors Go modules (go.mod and go.sum)
+  - package-ecosystem: 'gomod'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    commit-message:
+      prefix: 'chore(deps)'
