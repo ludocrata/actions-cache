@@ -126,7 +126,7 @@ func prepareFileBlob(fullPath string, comp archive.Compression) (*preparedBlob, 
 	blobHash := sha256.New()
 	blobOut := io.MultiWriter(tmp, blobHash)
 
-	var compWriter io.Writer = blobOut
+	compWriter := blobOut
 	var compCloser io.Closer
 	switch comp {
 	case archive.CompressionZstd:
