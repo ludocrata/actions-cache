@@ -55,7 +55,6 @@ Prefers ambient ADC / Workload Identity Federation (`google-github-actions/auth`
     only-accessed: 'true'
     # Skip uploading cache on PRs (restore-only on PRs, read-write on main)
     save: ${{ github.event_name != 'pull_request' }}
-    github-token: ${{ secrets.ACTIONS_CACHE_TOKEN }} # needed only while repo is private
 ```
 
 ### 2. AWS S3 (or MinIO / Cloudflare R2)
@@ -164,6 +163,12 @@ type Store interface {
 ```
 
 Then wire flags in `cmd/actions-cache/main.go`, input mapping in `src/inputs.ts`, and add `<name>/action.yml` (+ `/restore`, `/save`). Future candidates (e.g., SFTP, Memcached/Redis, OCI Registry) plug directly into this interface.
+
+## Fork & CI Security Policy
+
+This repository is public and forkable, with two layers of protection against untrusted fork CI execution:
+1. **GitHub Fork PR Approval Policy**: Configured to `all_external_contributors` so external fork PRs cannot trigger workflows without explicit maintainer approval.
+2. **Workflow Trust Gate**: `ci.yml` and `pre-commit.yml` restrict pull request jobs to repository owners, org members, collaborators/teams with repository access, same-repo branches, or usernames explicitly listed in repository variable `vars.TRUSTED_CI_USERS` (JSON array, e.g. `["trusted-contributor"]`).
 
 ## Development & Verification
 

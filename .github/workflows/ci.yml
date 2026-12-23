@@ -10,6 +10,13 @@ permissions:
 
 jobs:
   verify:
+    # Defense-in-depth: do not run CI on pull requests from untrusted external forks
+    # (paired with repository fork-PR approval policy = all_external_contributors).
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) ||
+      contains(fromJSON(vars.TRUSTED_CI_USERS || '[]'), github.actor)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -67,7 +74,12 @@ jobs:
             CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" go build -o /dev/null ./cmd/actions-cache
           done
 
-  emulated-integration:
+  container-integration:
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) ||
+      contains(fromJSON(vars.TRUSTED_CI_USERS || '[]'), github.actor)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -81,7 +93,7 @@ jobs:
       - name: Build actions-cache Go binary
         run: go build -o /tmp/actions-cache ./cmd/actions-cache
 
-      - name: Start emulator containers (fake-gcs-server, Chainguard MinIO, bazel-remote)
+      - name: Start Docker test containers (fake-gcs-server, Chainguard MinIO, bazel-remote, WebDAV)
         run: |
           docker run -d --name gcs-emu -p 14443:4443 \
             fsouza/fake-gcs-server:latest -scheme http -port 4443 -external-url http://127.0.0.1:14443
@@ -92,6 +104,9 @@ jobs:
 
           docker run -d --name bazel-remote-emu -p 8080:8080 -p 9092:9092 \
             buchgr/bazel-remote-cache:latest --max_size=1 --dir=/data
+
+          docker run -d --name webdav-emu -p 8081:8081 \
+            rclone/rclone:latest serve webdav /tmp --addr :8081
 
           echo "S3_EMU_URL=http://127.0.0.1:19000" >> "$GITHUB_ENV"
 
@@ -116,6 +131,11 @@ jobs:
             sleep 1
           done
 
+          for i in $(seq 1 30); do
+            if curl -sf -o /dev/null http://127.0.0.1:8081/; then break; fi
+            sleep 1
+          done
+
       - name: Run Go container integration tests (fake-gcs-server, MinIO, bazel-remote HTTP & gRPC)
         env:
           GCS_EMULATOR_ENDPOINT: http://127.0.0.1:14443/storage/v1/
@@ -128,14 +148,16 @@ jobs:
           BAZEL_REMOTE_GRPC_ENDPOINT: grpc://127.0.0.1:9092
         run: go test -race -v ./internal/backend/gcs/... ./internal/backend/s3/... ./internal/backend/remote/...
 
-      - name: Prepare multi-file test payload (exercises 8-way parallel sharding)
+      - name: Prepare multi-file test payload with aged mtime (exercises 8-way sharding, CAS dedup, and only-accessed)
         run: |
           mkdir -p /tmp/payload/nested
           for i in $(seq -w 1 16); do
-            echo "hello-from-ci-${GITHUB_RUN_ID}-file-${i}" > "/tmp/payload/nested/data-${i}.txt"
+            f="/tmp/payload/nested/data-${i}.txt"
+            echo "hello-from-ci-${GITHUB_RUN_ID}-file-${i}" > "$f"
+            touch -d "1 hour ago" "$f"
           done
 
-      - name: E2E test ./gcs/save against fake-gcs-server
+      - name: E2E ./gcs/save (default layout=chunked, 8 shards) against fake-gcs-server
         uses: ./gcs/save
         with:
           bucket: actions-cache-test
@@ -150,7 +172,7 @@ jobs:
       - name: Remove payload before GCS fallback restore
         run: rm -rf /tmp/payload
 
-      - name: E2E test ./gcs/restore (restore-keys fallback)
+      - name: E2E ./gcs/restore (restore-keys fallback, 8 parallel downloads)
         id: gcs_restore
         uses: ./gcs/restore
         with:
@@ -164,7 +186,7 @@ jobs:
             gcs-e2e-${{ github.run_id }}-
           binary-path: /tmp/actions-cache
 
-      - name: Verify GCS restored payload (all 16 files across 8 shards)
+      - name: Verify GCS restored payload (all 16 files)
         run: |
           test "${{ steps.gcs_restore.outputs.cache-restored }}" = "true"
           test "${{ steps.gcs_restore.outputs.cache-hit }}" = "false"
@@ -172,7 +194,7 @@ jobs:
             grep -q "hello-from-ci-${GITHUB_RUN_ID}-file-${i}" "/tmp/payload/nested/data-${i}.txt"
           done
 
-      - name: E2E test ./s3 single-step action against MinIO
+      - name: E2E ./s3 single-step action (default layout=chunked, 8 shards) against MinIO
         id: s3_step
         uses: ./s3
         with:
@@ -188,7 +210,7 @@ jobs:
           save: 'true'
           binary-path: /tmp/actions-cache
 
-      - name: E2E test ./remote/save (bazel-http, 8 shards) against bazel-remote
+      - name: E2E ./remote/save (bazel-http, default layout=files SHA-256 CAS)
         uses: ./remote/save
         with:
           protocol: bazel-http
@@ -201,7 +223,7 @@ jobs:
       - name: Remove payload before bazel-http fallback restore
         run: rm -rf /tmp/payload
 
-      - name: E2E test ./remote/restore (bazel-http, 8 parallel downloads)
+      - name: E2E ./remote/restore (bazel-http, parallel CAS downloads)
         id: bazel_http_restore
         uses: ./remote/restore
         with:
@@ -220,7 +242,7 @@ jobs:
             grep -q "hello-from-ci-${GITHUB_RUN_ID}-file-${i}" "/tmp/payload/nested/data-${i}.txt"
           done
 
-      - name: E2E test ./remote/save (bazel-grpc, 8 shards) against bazel-remote
+      - name: E2E ./remote/save (bazel-grpc, default layout=files SHA-256 CAS)
         uses: ./remote/save
         with:
           protocol: bazel-grpc
@@ -230,12 +252,12 @@ jobs:
           path: /tmp/payload
           binary-path: /tmp/actions-cache
 
-      - name: Remove payload before bazel-grpc fallback restore
+      - name: Remove payload before bazel-grpc single-step restore + only-accessed post-save
         run: rm -rf /tmp/payload
 
-      - name: E2E test ./remote/restore (bazel-grpc, 8 parallel downloads)
-        id: bazel_grpc_restore
-        uses: ./remote/restore
+      - name: E2E ./remote single-step (bazel-grpc, fallback restore + only-accessed + CAS dedup)
+        id: bazel_grpc_unified
+        uses: ./remote
         with:
           protocol: bazel-grpc
           endpoint: grpc://127.0.0.1:9092
@@ -243,20 +265,67 @@ jobs:
           key: bazel-grpc-${{ github.run_id }}-v2
           restore-keys: |
             bazel-grpc-${{ github.run_id }}-
+          path: /tmp/payload
+          only-accessed: 'true'
+          save: 'true'
           binary-path: /tmp/actions-cache
 
-      - name: Verify bazel-grpc restored payload
+      - name: Access subset of bazel-grpc files (01..04) and add new file
         run: |
-          test "${{ steps.bazel_grpc_restore.outputs.cache-restored }}" = "true"
-          for i in $(seq -w 1 16); do
+          test "${{ steps.bazel_grpc_unified.outputs.cache-restored }}" = "true"
+          for i in 01 02 03 04; do
             grep -q "hello-from-ci-${GITHUB_RUN_ID}-file-${i}" "/tmp/payload/nested/data-${i}.txt"
           done
+          echo "fresh-grpc-file" > /tmp/payload/nested/fresh.txt
 
-      - name: E2E test ./local single-step action with conditional save=false
+      - name: E2E ./remote/save (webdav, default layout=blob) against real WebDAV container
+        uses: ./remote/save
+        with:
+          protocol: webdav
+          endpoint: http://127.0.0.1:8081
+          prefix: e2e-dav
+          key: webdav-${{ github.run_id }}-v1
+          path: /tmp/payload
+          binary-path: /tmp/actions-cache
+
+      - name: Restore from WebDAV container via PROPFIND restore-keys
+        id: webdav_restore
+        uses: ./remote/restore
+        with:
+          protocol: webdav
+          endpoint: http://127.0.0.1:8081
+          prefix: e2e-dav
+          key: webdav-${{ github.run_id }}-v2
+          restore-keys: |
+            webdav-${{ github.run_id }}-
+          binary-path: /tmp/actions-cache
+
+      - name: Verify WebDAV restored payload
+        run: |
+          test "${{ steps.webdav_restore.outputs.cache-restored }}" = "true"
+          grep -q "fresh-grpc-file" /tmp/payload/nested/fresh.txt
+
+      - name: E2E ./local/save (default layout=files SHA-256 CAS)
+        uses: ./local/save
+        with:
+          directory: /tmp/local-cache-store
+          prefix: e2e
+          key: local-e2e-${{ github.run_id }}-v1
+          path: /tmp/payload
+          binary-path: /tmp/actions-cache
+
+      - name: E2E ./local single-step action with conditional save=false
+        id: local_skip
         uses: ./local
         with:
           directory: /tmp/local-cache-store
-          key: local-pr-skip-${{ github.run_id }}
+          prefix: e2e
+          key: local-e2e-${{ github.run_id }}-v2
+          restore-keys: |
+            local-e2e-${{ github.run_id }}-
           path: /tmp/payload
           save: 'false'
           binary-path: /tmp/actions-cache
+
+      - name: Verify local restore
+        run: test "${{ steps.local_skip.outputs.cache-restored }}" = "true"
