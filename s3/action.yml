@@ -55,6 +55,22 @@ inputs:
     description: 'Archive compression algorithm: "zstd" (default), "gzip", or "none".'
     required: false
     default: 'zstd'
+  shards:
+    description: 'Number of size-balanced parallel archive shards (default "8"; set "1" to disable sharding).'
+    required: false
+    default: '8'
+  concurrency:
+    description: 'Maximum simultaneous shard uploads or downloads/decompressions (default "8").'
+    required: false
+    default: '8'
+  only-accessed:
+    description: 'When "true", save only files accessed or modified after restore (prunes stale dependencies; auto-falls back safely on noatime mounts).'
+    required: false
+    default: 'false'
+  accessed-since:
+    description: 'Optional RFC3339 UTC cutoff timestamp for only-accessed (automatically captured from restore in single-step actions).'
+    required: false
+    default: ''
   save:
     description: 'Conditional boolean controlling whether post-job save runs.'
     required: false
@@ -93,6 +109,8 @@ outputs:
     description: 'Primary key passed to the action.'
   cache-restored:
     description: '"true" if any cache entry was matched/restored.'
+  cache-restore-timestamp:
+    description: 'RFC3339Nano UTC timestamp captured immediately after restore completes (for use with only-accessed / accessed-since).'
 
 runs:
   using: 'node24'

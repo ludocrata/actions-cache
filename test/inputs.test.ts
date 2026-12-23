@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseActionConfig, parseBoolean, parseMultiline } from '../src/inputs.ts';
+import {
+  parseActionConfig,
+  parseBoolean,
+  parseMultiline,
+  parsePositiveInt,
+} from '../src/inputs.ts';
 
 function makeGetter(values: Record<string, string>) {
   return (name: string): string => values[name] ?? '';
@@ -20,6 +25,11 @@ describe('inputs parsing', () => {
     assert.equal(parseBoolean('1', false), true);
     assert.equal(parseBoolean('0', true), false);
     assert.throws(() => parseBoolean('maybe', false), /Invalid boolean/);
+
+    assert.equal(parsePositiveInt('', 8, 'shards'), 8);
+    assert.equal(parsePositiveInt('16', 8, 'shards'), 16);
+    assert.throws(() => parsePositiveInt('0', 8, 'shards'), /positive integer/);
+    assert.throws(() => parsePositiveInt('abc', 8, 'shards'), /Invalid integer/);
   });
 
   it('parses GCS inputs and routes credentials-json via secretEnv', () => {
@@ -34,6 +44,8 @@ describe('inputs parsing', () => {
         key: 'linux-go-v1',
         path: '~/.cache/go-build\n~/go/pkg/mod',
         'restore-keys': 'linux-go-\nlinux-',
+        shards: '12',
+        concurrency: '6',
         save: 'false',
       }),
       true,
@@ -41,6 +53,8 @@ describe('inputs parsing', () => {
 
     assert.equal(cfg.backend, 'gcs');
     assert.equal(cfg.save, false);
+    assert.equal(cfg.shards, 12);
+    assert.equal(cfg.concurrency, 6);
     assert.deepEqual(cfg.paths, ['~/.cache/go-build', '~/go/pkg/mod']);
     assert.deepEqual(cfg.restoreKeys, ['linux-go-', 'linux-']);
     assert.ok(cfg.backendArgs.includes('--gcs-bucket=my-bucket'));

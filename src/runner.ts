@@ -9,6 +9,7 @@ const STATE_KEY_SHOULD_SAVE = 'should-save';
 const STATE_KEY_CACHE_HIT = 'cache-hit';
 const STATE_KEY_PRIMARY_KEY = 'cache-primary-key';
 const STATE_KEY_BINARY_PATH = 'binary-path';
+const STATE_KEY_RESTORED_AT = 'cache-restored-at';
 
 export interface RunnerDeps {
   getInput: (name: string) => string;
@@ -98,7 +99,12 @@ async function executeRestore(
     deps.saveState(STATE_KEY_SHOULD_SAVE, String(cfg.save && !cfg.lookupOnly));
   }
 
-  const args = ['restore', ...cfg.backendArgs, `--key=${cfg.key}`];
+  const args = [
+    'restore',
+    ...cfg.backendArgs,
+    `--key=${cfg.key}`,
+    `--concurrency=${cfg.concurrency}`,
+  ];
   for (const rk of cfg.restoreKeys) {
     args.push(`--restore-key=${rk}`);
   }
@@ -112,22 +118,26 @@ async function executeRestore(
   const stdout = deps.execBinary(binary, args, cfg.secretEnv);
   const result = JSON.parse(stdout.trim()) as RestoreOutput;
 
+  const restoredAt = result.restoredAt || new Date().toISOString();
   deps.setOutput('cache-hit', String(result.cacheHit));
   deps.setOutput('cache-matched-key', result.matchedKey || '');
   deps.setOutput('cache-primary-key', result.primaryKey || cfg.key);
   deps.setOutput('cache-restored', String(Boolean(result.matchedKey)));
+  deps.setOutput('cache-restore-timestamp', restoredAt);
 
   if (unified) {
     deps.saveState(STATE_KEY_CACHE_HIT, String(result.cacheHit));
+    deps.saveState(STATE_KEY_RESTORED_AT, restoredAt);
   }
 
+  const shardLabel = result.shards > 1 ? `, ${result.shards} shards` : '';
   if (result.cacheHit) {
     deps.info(
-      `Cache hit [${result.backend}] for exact key "${result.matchedKey}" (${result.filesExtracted} files, ${result.bytesExtracted} bytes in ${result.durationMs}ms).`,
+      `Cache hit [${result.backend}] for exact key "${result.matchedKey}" (${result.filesExtracted} files, ${result.bytesExtracted} bytes${shardLabel} in ${result.durationMs}ms).`,
     );
   } else if (result.matchedKey) {
     deps.info(
-      `Cache restored [${result.backend}] from fallback key "${result.matchedKey}" (${result.filesExtracted} files, ${result.bytesExtracted} bytes in ${result.durationMs}ms).`,
+      `Cache restored [${result.backend}] from fallback key "${result.matchedKey}" (${result.filesExtracted} files, ${result.bytesExtracted} bytes${shardLabel} in ${result.durationMs}ms).`,
     );
   } else {
     deps.info(`Cache miss [${result.backend}] for key "${cfg.key}" (${result.durationMs}ms).`);
@@ -164,20 +174,39 @@ async function executePostSave(backend: BackendType, deps: RunnerDeps): Promise<
       log: deps.info,
     }));
 
-  const args = ['save', ...cfg.backendArgs, `--key=${cfg.key}`, `--compression=${cfg.compression}`];
+  const args = [
+    'save',
+    ...cfg.backendArgs,
+    `--key=${cfg.key}`,
+    `--compression=${cfg.compression}`,
+    `--shards=${cfg.shards}`,
+    `--concurrency=${cfg.concurrency}`,
+  ];
   for (const p of cfg.paths) {
     args.push(`--path=${p}`);
   }
   if (cfg.forceSave) {
     args.push('--force=true');
   }
+  if (cfg.onlyAccessed) {
+    args.push('--only-accessed=true');
+    const cutoff = cfg.accessedSince || deps.getState(STATE_KEY_RESTORED_AT);
+    if (cutoff) {
+      args.push(`--accessed-since=${cutoff}`);
+    }
+  }
 
   const stdout = deps.execBinary(binary, args, cfg.secretEnv);
   const result = JSON.parse(stdout.trim()) as SaveOutput;
 
+  if (result.accessFilterWarning) {
+    deps.warning(result.accessFilterWarning);
+  }
   if (result.saved) {
+    const shardLabel = result.shards > 1 ? `, ${result.shards} shards` : '';
+    const prunedLabel = result.filesPruned ? `, pruned ${result.filesPruned} unaccessed` : '';
     deps.info(
-      `Cache saved [${result.backend}] for key "${result.key}" (${result.filesArchived} files, ${result.bytesWritten} bytes in ${result.durationMs}ms).`,
+      `Cache saved [${result.backend}] for key "${result.key}" (${result.filesArchived} files, ${result.bytesWritten} bytes${shardLabel}${prunedLabel} in ${result.durationMs}ms).`,
     );
   } else {
     deps.info(
@@ -202,21 +231,39 @@ async function executeStandaloneSave(backend: BackendType, deps: RunnerDeps): Pr
     log: deps.info,
   });
 
-  const args = ['save', ...cfg.backendArgs, `--key=${cfg.key}`, `--compression=${cfg.compression}`];
+  const args = [
+    'save',
+    ...cfg.backendArgs,
+    `--key=${cfg.key}`,
+    `--compression=${cfg.compression}`,
+    `--shards=${cfg.shards}`,
+    `--concurrency=${cfg.concurrency}`,
+  ];
   for (const p of cfg.paths) {
     args.push(`--path=${p}`);
   }
   if (cfg.forceSave) {
     args.push('--force=true');
   }
+  if (cfg.onlyAccessed) {
+    args.push('--only-accessed=true');
+    if (cfg.accessedSince) {
+      args.push(`--accessed-since=${cfg.accessedSince}`);
+    }
+  }
 
   const stdout = deps.execBinary(binary, args, cfg.secretEnv);
   const result = JSON.parse(stdout.trim()) as SaveOutput;
   deps.setOutput('cache-saved', String(result.saved));
 
+  if (result.accessFilterWarning) {
+    deps.warning(result.accessFilterWarning);
+  }
   if (result.saved) {
+    const shardLabel = result.shards > 1 ? `, ${result.shards} shards` : '';
+    const prunedLabel = result.filesPruned ? `, pruned ${result.filesPruned} unaccessed` : '';
     deps.info(
-      `Cache saved [${result.backend}] for key "${result.key}" (${result.filesArchived} files, ${result.bytesWritten} bytes in ${result.durationMs}ms).`,
+      `Cache saved [${result.backend}] for key "${result.key}" (${result.filesArchived} files, ${result.bytesWritten} bytes${shardLabel}${prunedLabel} in ${result.durationMs}ms).`,
     );
   } else {
     deps.info(

@@ -37,6 +37,15 @@ type ResolveResult struct {
 	ExactMatch bool
 }
 
+// ShardKeyPrefix marks internal shard objects that should be excluded from
+// restore-keys prefix matching and remote prefix indexes.
+const ShardKeyPrefix = "__shard__/"
+
+// IsInternalKey reports whether key is an internal shard/metadata object.
+func IsInternalKey(key string) bool {
+	return strings.HasPrefix(key, ShardKeyPrefix)
+}
+
 // Resolve checks for an exact match on primaryKey first, then evaluates restoreKeys in
 // priority order (first matching prefix wins, selecting the most recently updated entry).
 func Resolve(ctx context.Context, store Store, primaryKey string, restoreKeys []string) (ResolveResult, error) {
@@ -66,6 +75,9 @@ func Resolve(ctx context.Context, store Store, primaryKey string, restoreKeys []
 
 		var candidates []ObjectInfo
 		for _, entry := range entries {
+			if IsInternalKey(entry.Key) {
+				continue
+			}
 			if strings.HasPrefix(entry.Key, prefix) {
 				candidates = append(candidates, entry)
 			}

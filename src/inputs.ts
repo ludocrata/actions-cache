@@ -23,6 +23,21 @@ export function parseBoolean(raw: string, defaultValue: boolean): boolean {
   throw new Error(`Invalid boolean input value: "${raw}"`);
 }
 
+export function parsePositiveInt(raw: string, defaultValue: number, name: string): number {
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    return defaultValue;
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid integer input for "${name}": "${raw}"`);
+  }
+  const value = Number.parseInt(trimmed, 10);
+  if (value <= 0) {
+    throw new Error(`Input "${name}" must be a positive integer, got "${raw}"`);
+  }
+  return value;
+}
+
 export function parseActionConfig(
   backend: BackendType,
   getInput: InputGetter,
@@ -40,6 +55,10 @@ export function parseActionConfig(
 
   const restoreKeys = parseMultiline(getInput('restore-keys'));
   const compression = getInput('compression').trim() || 'zstd';
+  const shards = parsePositiveInt(getInput('shards'), 8, 'shards');
+  const concurrency = parsePositiveInt(getInput('concurrency'), 8, 'concurrency');
+  const onlyAccessed = parseBoolean(getInput('only-accessed'), false);
+  const accessedSince = getInput('accessed-since').trim();
   const workingDirectory = getInput('working-directory').trim();
   const prefix = getInput('prefix').trim();
 
@@ -194,6 +213,10 @@ export function parseActionConfig(
     paths,
     restoreKeys,
     compression,
+    shards,
+    concurrency,
+    onlyAccessed,
+    accessedSince,
     save,
     forceSave,
     lookupOnly,

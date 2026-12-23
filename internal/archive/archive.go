@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/klauspost/compress/zstd"
@@ -222,6 +223,103 @@ func isExcluded(absPath string, excludes []string) bool {
 	return false
 }
 
+// PartitionEntries splits resolved paths into up to shardCount size-balanced
+// shards using Longest-Processing-Time (largest-file-first) bin packing.
+// Explicit directory entries are placed into shard 0 so empty directories and
+// directory modes are preserved without duplicating files across shards.
+func PartitionEntries(paths []string, shardCount int) ([][]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	if shardCount <= 1 {
+		out := make([]string, len(paths))
+		copy(out, paths)
+		return [][]string{out}, nil
+	}
+
+	type sizedEntry struct {
+		path string
+		size int64
+	}
+
+	var dirs []string
+	var files []sizedEntry
+
+	for _, p := range paths {
+		info, err := os.Lstat(p)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, fmt.Errorf("lstat %q: %w", p, err)
+		}
+		if info.IsDir() {
+			dirs = append(dirs, p)
+			continue
+		}
+		size := info.Size()
+		if size < 0 {
+			size = 0
+		}
+		files = append(files, sizedEntry{path: p, size: size})
+	}
+
+	if len(files) <= 1 {
+		out := make([]string, 0, len(dirs)+len(files))
+		out = append(out, dirs...)
+		for _, f := range files {
+			out = append(out, f.path)
+		}
+		if len(out) == 0 {
+			return nil, nil
+		}
+		sort.Strings(out)
+		return [][]string{out}, nil
+	}
+
+	k := shardCount
+	if k > len(files) {
+		k = len(files)
+	}
+
+	// Sort largest files first (tie-breaking by path for deterministic sharding).
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].size != files[j].size {
+			return files[i].size > files[j].size
+		}
+		return files[i].path < files[j].path
+	})
+
+	buckets := make([][]string, k)
+	loads := make([]int64, k)
+
+	for _, f := range files {
+		best := 0
+		for i := 1; i < k; i++ {
+			if loads[i] < loads[best] {
+				best = i
+			}
+		}
+		buckets[best] = append(buckets[best], f.path)
+		loads[best] += f.size
+	}
+
+	// Place explicit directory entries in shard 0 so empty dirs are preserved.
+	if len(dirs) > 0 {
+		buckets[0] = append(buckets[0], dirs...)
+	}
+
+	result := make([][]string, 0, k)
+	for _, b := range buckets {
+		if len(b) == 0 {
+			continue
+		}
+		sort.Strings(b)
+		result = append(result, b)
+	}
+	return result, nil
+}
+
 // Pack writes a tar archive (compressed according to opts.Compression) to w.
 func Pack(w io.Writer, opts PackOptions) (PackStats, error) {
 	baseDir := opts.BaseDir
@@ -237,17 +335,24 @@ func Pack(w io.Writer, opts PackOptions) (PackStats, error) {
 		return PackStats{}, fmt.Errorf("resolve base dir: %w", err)
 	}
 
-	comp := opts.Compression
-	if comp == "" {
-		comp = CompressionZstd
-	}
-
 	paths, err := ResolvePatterns(absBase, opts.Patterns)
 	if err != nil {
 		return PackStats{}, err
 	}
 	if len(paths) == 0 {
 		return PackStats{}, errors.New("no files matched cache path patterns")
+	}
+
+	return PackPaths(w, absBase, paths, opts.Compression)
+}
+
+// PackPaths writes a tar archive containing the explicit resolved filesystem paths.
+func PackPaths(w io.Writer, absBase string, paths []string, comp Compression) (PackStats, error) {
+	if comp == "" {
+		comp = CompressionZstd
+	}
+	if len(paths) == 0 {
+		return PackStats{}, errors.New("no files provided to pack")
 	}
 
 	cw := &countingWriter{w: w}
@@ -442,9 +547,18 @@ func Unpack(r io.Reader, opts UnpackOptions) (UnpackStats, error) {
 			if closeErr != nil {
 				return stats, fmt.Errorf("close %q: %w", destPath, closeErr)
 			}
-			if !hdr.ModTime.IsZero() {
-				_ = os.Chtimes(destPath, hdr.ModTime, hdr.ModTime)
+			// Preserve exact mtime while setting atime slightly earlier than mtime (and now)
+			// so Linux relatime filesystems advance atime on the first read after restore.
+			now := time.Now()
+			mtime := hdr.ModTime
+			if mtime.IsZero() {
+				mtime = now.Add(-time.Second)
 			}
+			atimeRef := mtime
+			if now.Before(atimeRef) {
+				atimeRef = now
+			}
+			_ = os.Chtimes(destPath, atimeRef.Add(-2*time.Second), mtime)
 			stats.FilesExtracted++
 			stats.BytesExtracted += n
 		case tar.TypeSymlink:

@@ -37,6 +37,7 @@ function createHarness(inputs: Record<string, string>, initialState: Record<stri
           matchedKey: inputs.__mockMatchedKey ?? '',
           primaryKey: inputs.key,
           lookupOnly: inputs['lookup-only'] === 'true',
+          shards: 8,
           filesExtracted: 5,
           bytesExtracted: 1024,
           durationMs: 12,
@@ -46,6 +47,7 @@ function createHarness(inputs: Record<string, string>, initialState: Record<stri
         backend: 'gcs:grpc',
         saved: true,
         key: inputs.key,
+        shards: 8,
         filesArchived: 5,
         bytesWritten: 512,
         durationMs: 18,
@@ -84,12 +86,15 @@ describe('action runner lifecycle', () => {
     assert.equal(h.state.get('should-save'), 'true');
     assert.equal(h.calls.length, 1);
     assert.equal(h.calls[0]?.args[0], 'restore');
+    assert.ok(h.calls[0]?.args.includes('--concurrency=8'));
 
     // Run post save
     await runAction('gcs', 'post', h.deps);
     assert.equal(h.getFailed(), null);
     assert.equal(h.calls.length, 2);
     assert.equal(h.calls[1]?.args[0], 'save');
+    assert.ok(h.calls[1]?.args.includes('--shards=8'));
+    assert.ok(h.calls[1]?.args.includes('--concurrency=8'));
   });
 
   it('skips post save when conditional save=false (e.g. pull_request)', async () => {
@@ -196,5 +201,28 @@ describe('action runner lifecycle', () => {
     const hErr = createHarness({ key: 'missing-bucket' });
     await runAction('s3', 'restore', hErr.deps);
     assert.match(hErr.getFailed() ?? '', /bucket/);
+  });
+
+  it('forwards only-accessed and auto-captured restore timestamp from main to post', async () => {
+    const h = createHarness({
+      bucket: 'b',
+      key: 'deps-v2',
+      'restore-keys': 'deps-',
+      path: 'deps',
+      save: 'true',
+      'only-accessed': 'true',
+      __mockExactHit: 'false',
+      __mockMatchedKey: 'deps-v1',
+    });
+
+    await runAction('gcs', 'main', h.deps);
+    const ts = h.outputs.get('cache-restore-timestamp') ?? '';
+    assert.ok(ts.length > 0);
+    assert.equal(h.state.get('cache-restored-at'), ts);
+
+    await runAction('gcs', 'post', h.deps);
+    assert.equal(h.calls.length, 2);
+    assert.ok(h.calls[1]?.args.includes('--only-accessed=true'));
+    assert.ok(h.calls[1]?.args.includes(`--accessed-since=${ts}`));
   });
 });

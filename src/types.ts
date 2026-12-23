@@ -8,8 +8,10 @@ export interface RestoreOutput {
   matchedKey: string;
   primaryKey: string;
   lookupOnly: boolean;
+  shards: number;
   filesExtracted: number;
   bytesExtracted: number;
+  restoredAt?: string;
   durationMs: number;
 }
 
@@ -18,7 +20,10 @@ export interface SaveOutput {
   saved: boolean;
   skippedReason?: string;
   key: string;
+  shards: number;
   filesArchived: number;
+  filesPruned?: number;
+  accessFilterWarning?: string;
   bytesWritten: number;
   durationMs: number;
 }
@@ -29,6 +34,10 @@ export interface ParsedActionConfig {
   paths: string[];
   restoreKeys: string[];
   compression: string;
+  shards: number;
+  concurrency: number;
+  onlyAccessed: boolean;
+  accessedSince: string;
   save: boolean;
   forceSave: boolean;
   lookupOnly: boolean;

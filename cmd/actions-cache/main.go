@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/ludocrata/actions-cache/internal/backend/local"
 	"github.com/ludocrata/actions-cache/internal/backend/remote"
 	"github.com/ludocrata/actions-cache/internal/backend/s3"
+	"github.com/ludocrata/actions-cache/internal/cache"
 )
 
 // Version is set at build time via -ldflags "-X main.Version=...".
@@ -34,31 +34,11 @@ func (s *stringSliceFlag) Set(val string) error {
 	return nil
 }
 
-type restoreOutput struct {
-	Backend        string `json:"backend"`
-	CacheHit       bool   `json:"cacheHit"`
-	MatchedKey     string `json:"matchedKey"`
-	PrimaryKey     string `json:"primaryKey"`
-	LookupOnly     bool   `json:"lookupOnly"`
-	FilesExtracted int    `json:"filesExtracted"`
-	BytesExtracted int64  `json:"bytesExtracted"`
-	DurationMs     int64  `json:"durationMs"`
-}
-
-type saveOutput struct {
-	Backend       string `json:"backend"`
-	Saved         bool   `json:"saved"`
-	SkippedReason string `json:"skippedReason,omitempty"`
-	Key           string `json:"key"`
-	FilesArchived int    `json:"filesArchived"`
-	BytesWritten  int64  `json:"bytesWritten"`
-	DurationMs    int64  `json:"durationMs"`
-}
-
 type commonFlags struct {
 	backendType string
 	prefix      string
 	workingDir  string
+	concurrency int
 
 	// GCS
 	gcsBucket          string
@@ -97,6 +77,7 @@ func registerCommonFlags(fs *flag.FlagSet, c *commonFlags) {
 	fs.StringVar(&c.backendType, "backend", "", "Storage backend: gcs, s3, remote, local")
 	fs.StringVar(&c.prefix, "prefix", "", "Optional folder/key prefix inside the storage backend")
 	fs.StringVar(&c.workingDir, "working-dir", "", "Base working directory for resolving relative paths")
+	fs.IntVar(&c.concurrency, "concurrency", cache.DefaultConcurrency, "Max concurrent shard uploads/downloads and decompressions")
 
 	// GCS flags
 	fs.StringVar(&c.gcsBucket, "gcs-bucket", "", "GCS bucket name")
@@ -248,24 +229,22 @@ func runRestore(ctx context.Context, args []string) error {
 		return err
 	}
 
-	start := time.Now()
 	store, err := openStore(ctx, common)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = store.Close() }()
 
-	res, err := backend.Resolve(ctx, store, primaryKey, restoreKeys)
+	res, err := cache.Restore(ctx, store, cache.RestoreOptions{
+		PrimaryKey:  primaryKey,
+		RestoreKeys: restoreKeys,
+		WorkingDir:  common.workingDir,
+		LookupOnly:  lookupOnly,
+		Concurrency: common.concurrency,
+	})
 	if errors.Is(err, backend.ErrNotFound) {
-		out := restoreOutput{
-			Backend:    store.Name(),
-			CacheHit:   false,
-			PrimaryKey: primaryKey,
-			LookupOnly: lookupOnly,
-			DurationMs: time.Since(start).Milliseconds(),
-		}
-		if err := emitJSON(out); err != nil {
-			return err
+		if emitErr := emitJSON(res); emitErr != nil {
+			return emitErr
 		}
 		if failOnMiss {
 			return fmt.Errorf("cache miss for key %q", primaryKey)
@@ -275,34 +254,7 @@ func runRestore(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-
-	out := restoreOutput{
-		Backend:    store.Name(),
-		CacheHit:   res.ExactMatch,
-		MatchedKey: res.MatchedKey,
-		PrimaryKey: primaryKey,
-		LookupOnly: lookupOnly,
-	}
-
-	if !lookupOnly {
-		rc, err := store.Get(ctx, res.MatchedKey)
-		if err != nil {
-			return fmt.Errorf("download cache key %q: %w", res.MatchedKey, err)
-		}
-		stats, unpackErr := archive.Unpack(rc, archive.UnpackOptions{BaseDir: common.workingDir})
-		closeErr := rc.Close()
-		if unpackErr != nil {
-			return fmt.Errorf("extract cache key %q: %w", res.MatchedKey, unpackErr)
-		}
-		if closeErr != nil {
-			return fmt.Errorf("close cache stream %q: %w", res.MatchedKey, closeErr)
-		}
-		out.FilesExtracted = stats.FilesExtracted
-		out.BytesExtracted = stats.BytesExtracted
-	}
-
-	out.DurationMs = time.Since(start).Milliseconds()
-	return emitJSON(out)
+	return emitJSON(res)
 }
 
 func runSave(ctx context.Context, args []string) error {
@@ -314,21 +266,20 @@ func runSave(ctx context.Context, args []string) error {
 	var paths stringSliceFlag
 	var compressionStr string
 	var forceSave bool
+	var shards int
+	var onlyAccessed bool
+	var accessedSinceStr string
 
 	fs.StringVar(&key, "key", "", "Cache key to save")
 	fs.Var(&paths, "path", "File, directory, or glob pattern to cache (repeatable or newline-separated)")
 	fs.StringVar(&compressionStr, "compression", "zstd", "Archive compression: zstd, gzip, none")
 	fs.BoolVar(&forceSave, "force", false, "Overwrite cache entry even if primary key already exists")
+	fs.IntVar(&shards, "shards", cache.DefaultShards, "Number of parallel archive shards (default 8; 1 disables sharding)")
+	fs.BoolVar(&onlyAccessed, "only-accessed", false, "Save only files accessed or modified at/after --accessed-since (with automatic noatime fallback)")
+	fs.StringVar(&accessedSinceStr, "accessed-since", "", "RFC3339/RFC3339Nano UTC cutoff timestamp for --only-accessed")
 
 	if err := fs.Parse(args); err != nil {
 		return err
-	}
-
-	if strings.TrimSpace(key) == "" {
-		return errors.New("save requires --key")
-	}
-	if len(paths) == 0 {
-		return errors.New("save requires at least one --path")
 	}
 
 	comp, err := archive.ParseCompression(compressionStr)
@@ -336,70 +287,35 @@ func runSave(ctx context.Context, args []string) error {
 		return err
 	}
 
-	start := time.Now()
+	var accessedSince time.Time
+	if strings.TrimSpace(accessedSinceStr) != "" {
+		accessedSince, err = time.Parse(time.RFC3339Nano, strings.TrimSpace(accessedSinceStr))
+		if err != nil {
+			return fmt.Errorf("parse --accessed-since %q (expected RFC3339): %w", accessedSinceStr, err)
+		}
+	}
+
 	store, err := openStore(ctx, common)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = store.Close() }()
 
-	if !forceSave {
-		exists, err := store.Exists(ctx, key)
-		if err != nil {
-			return fmt.Errorf("check existing key %q: %w", key, err)
-		}
-		if exists {
-			return emitJSON(saveOutput{
-				Backend:       store.Name(),
-				Saved:         false,
-				SkippedReason: "cache entry already exists",
-				Key:           key,
-				DurationMs:    time.Since(start).Milliseconds(),
-			})
-		}
-	}
-
-	// Stream archive to a temporary file first so backends requiring Content-Length or
-	// SHA-256 pre-computation (HTTP, Bazel CAS, S3/GCS retries) can upload reliably
-	// without holding multi-GB archives in RAM.
-	tmp, err := os.CreateTemp("", "actions-cache-pack-*.tar")
-	if err != nil {
-		return fmt.Errorf("create temp archive: %w", err)
-	}
-	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-
-	stats, err := archive.Pack(tmp, archive.PackOptions{
-		BaseDir:     common.workingDir,
-		Patterns:    paths,
-		Compression: comp,
-	})
-	if err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("pack cache paths: %w", err)
-	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("rewind temp archive: %w", err)
-	}
-
-	err = store.Put(ctx, key, tmp, stats.BytesWritten)
-	closeErr := tmp.Close()
-	if err != nil {
-		return fmt.Errorf("upload cache key %q: %w", key, err)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("close temp archive: %w", closeErr)
-	}
-
-	return emitJSON(saveOutput{
-		Backend:       store.Name(),
-		Saved:         true,
+	res, err := cache.Save(ctx, store, cache.SaveOptions{
 		Key:           key,
-		FilesArchived: stats.FilesArchived,
-		BytesWritten:  stats.BytesWritten,
-		DurationMs:    time.Since(start).Milliseconds(),
+		Patterns:      paths,
+		WorkingDir:    common.workingDir,
+		Compression:   comp,
+		Force:         forceSave,
+		Shards:        shards,
+		Concurrency:   common.concurrency,
+		OnlyAccessed:  onlyAccessed,
+		AccessedSince: accessedSince,
 	})
+	if err != nil {
+		return err
+	}
+	return emitJSON(res)
 }
 
 func emitJSON(v any) error {

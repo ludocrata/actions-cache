@@ -13,7 +13,7 @@ This repository uses a **hybrid architecture**:
    - Uses **official, GA, pure-Go SDKs** across all storage protocols — critically, Google's official Go SDK (`cloud.google.com/go/storage`) provides **GA GCS gRPC + DirectPath** (`storage.NewGRPCClient`) alongside HTTPS/HTTP2, whereas the official Node.js `@google-cloud/storage` SDK does not support native GCS gRPC.
    - Official AWS SDK for Go v2 (`aws-sdk-go-v2` + `transfermanager`) with HTTP/2 and S3-compatible endpoint support.
    - Official Bazel Remote Execution API v2 (`github.com/bazelbuild/remote-apis` + `google.golang.org/grpc`) for `bazel-grpc`, plus `bazel-http`, `webdav`, and `http` (HTTP/2).
-   - High-throughput streaming tar + `zstd` (default), `gzip`, or raw `none` archives with automatic compression detection on restore and path-traversal protection.
+   - High-throughput **8-way parallel sharded archives** by default (`shards: 8`, `concurrency: 8`): files are size-balanced across 8 independent `tar+zstd` shards (LPT bin-packing), compressed and uploaded simultaneously, and atomically committed via a lightweight JSON manifest at the primary key only after all shards succeed. On restore, all 8 shards download, verify SHA-256, decompress, and extract concurrently directly to disk (with full backward compatibility for single-file archives when `shards: 1` or <=1 file).
    - Also usable as a standalone CLI (`actions-cache restore` / `actions-cache save`).
 
 ## Available Sub-Actions
@@ -44,6 +44,10 @@ Prefers ambient ADC / Workload Identity Federation (`google-github-actions/auth`
     key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
     restore-keys: |
       ${{ runner.os }}-go-
+    # Optional: split files across 8 parallel shards (default) and prune unaccessed stale files on save
+    shards: '8'
+    concurrency: '8'
+    only-accessed: 'true'
     # Skip uploading cache on PRs (restore-only on PRs, read-write on main)
     save: ${{ github.event_name != 'pull_request' }}
     github-token: ${{ secrets.ACTIONS_CACHE_TOKEN }} # needed only while repo is private
@@ -134,6 +138,7 @@ Because GitHub Actions runs single-step `post` hooks only on job success (`post-
 - `cache-matched-key`: The matched key (exact or first matching `restore-keys` entry), or `''` on miss.
 - `cache-primary-key`: The primary `key` passed to the action.
 - `cache-restored`: `'true'` if any cache entry (exact or fallback) was restored.
+- `cache-restore-timestamp`: RFC3339Nano UTC timestamp captured immediately after restore completes (pass to `/save` `accessed-since` when using split actions with `only-accessed: true`).
 
 ### `/save` sub-actions
 - `cache-saved`: `'true'` if a new archive was uploaded, `'false'` if skipped (`save: false` or already exists without `force-save: true`).

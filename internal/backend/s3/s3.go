@@ -49,6 +49,8 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.ForceAttemptHTTP2 = true
+	tr.MaxIdleConns = 64
+	tr.MaxIdleConnsPerHost = 16
 	httpClient := &http.Client{
 		Transport: tr,
 		Timeout:   15 * time.Minute,

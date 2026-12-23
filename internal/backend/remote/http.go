@@ -110,6 +110,8 @@ func newHTTPStore(cfg Config, proto Protocol) (*httpStore, error) {
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ForceAttemptHTTP2 = true
+	transport.MaxIdleConns = 64
+	transport.MaxIdleConnsPerHost = 16
 
 	return &httpStore{
 		proto:       proto,
@@ -266,7 +268,10 @@ func (s *httpStore) Put(ctx context.Context, key string, r io.Reader, size int64
 			return err
 		}
 		// Best-effort index update so restore-keys prefix matching works on plain HTTP servers.
-		_ = s.updateHTTPIndex(ctx, key, size)
+		// Internal shard objects are skipped so concurrent shard uploads never contend on the index.
+		if !backend.IsInternalKey(key) {
+			_ = s.updateHTTPIndex(ctx, key, size)
+		}
 		return nil
 	}
 }
@@ -375,8 +380,10 @@ func (s *httpStore) putBazelHTTP(ctx context.Context, key string, r io.Reader) e
 		return fmt.Errorf("upload bazel AC entry: %w", err)
 	}
 
-	// Best-effort index update in AC for restore-keys support.
-	_ = s.updateBazelHTTPIndex(ctx, key, n)
+	// Best-effort index update in AC for restore-keys support (skip internal shard objects).
+	if !backend.IsInternalKey(key) {
+		_ = s.updateBazelHTTPIndex(ctx, key, n)
+	}
 	return nil
 }
 

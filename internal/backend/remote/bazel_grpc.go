@@ -279,7 +279,9 @@ func (s *bazelGRPCStore) Put(ctx context.Context, key string, r io.Reader, _ int
 		return fmt.Errorf("UpdateActionResult: %w", err)
 	}
 
-	_ = s.updateIndex(ctx, key, n)
+	if !backend.IsInternalKey(key) {
+		_ = s.updateIndex(ctx, key, n)
+	}
 	return nil
 }
 

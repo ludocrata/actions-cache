@@ -116,7 +116,7 @@ jobs:
             sleep 1
           done
 
-      - name: Run Go emulator integration tests (fake-gcs-server & MinIO)
+      - name: Run Go container integration tests (fake-gcs-server, MinIO, bazel-remote HTTP & gRPC)
         env:
           GCS_EMULATOR_ENDPOINT: http://127.0.0.1:14443/storage/v1/
           GCS_EMULATOR_BUCKET: actions-cache-test
@@ -124,12 +124,16 @@ jobs:
           S3_EMULATOR_BUCKET: actions-cache-test
           S3_EMULATOR_ACCESS_KEY: minioadmin
           S3_EMULATOR_SECRET_KEY: minioadmin
-        run: go test -race -v ./internal/backend/gcs/... ./internal/backend/s3/...
+          BAZEL_REMOTE_HTTP_ENDPOINT: http://127.0.0.1:8080
+          BAZEL_REMOTE_GRPC_ENDPOINT: grpc://127.0.0.1:9092
+        run: go test -race -v ./internal/backend/gcs/... ./internal/backend/s3/... ./internal/backend/remote/...
 
-      - name: Prepare test payload
+      - name: Prepare multi-file test payload (exercises 8-way parallel sharding)
         run: |
-          mkdir -p /tmp/payload
-          echo "hello-from-ci-${GITHUB_RUN_ID}" > /tmp/payload/data.txt
+          mkdir -p /tmp/payload/nested
+          for i in $(seq -w 1 16); do
+            echo "hello-from-ci-${GITHUB_RUN_ID}-file-${i}" > "/tmp/payload/nested/data-${i}.txt"
+          done
 
       - name: E2E test ./gcs/save against fake-gcs-server
         uses: ./gcs/save
@@ -160,11 +164,13 @@ jobs:
             gcs-e2e-${{ github.run_id }}-
           binary-path: /tmp/actions-cache
 
-      - name: Verify GCS restored payload
+      - name: Verify GCS restored payload (all 16 files across 8 shards)
         run: |
           test "${{ steps.gcs_restore.outputs.cache-restored }}" = "true"
           test "${{ steps.gcs_restore.outputs.cache-hit }}" = "false"
-          grep -q "hello-from-ci-${GITHUB_RUN_ID}" /tmp/payload/data.txt
+          for i in $(seq -w 1 16); do
+            grep -q "hello-from-ci-${GITHUB_RUN_ID}-file-${i}" "/tmp/payload/nested/data-${i}.txt"
+          done
 
       - name: E2E test ./s3 single-step action against MinIO
         id: s3_step
@@ -182,25 +188,69 @@ jobs:
           save: 'true'
           binary-path: /tmp/actions-cache
 
-      - name: E2E test ./remote/save (bazel-http) against bazel-remote
+      - name: E2E test ./remote/save (bazel-http, 8 shards) against bazel-remote
         uses: ./remote/save
         with:
           protocol: bazel-http
           endpoint: http://127.0.0.1:8080
           prefix: e2e
-          key: bazel-http-${{ github.run_id }}
+          key: bazel-http-${{ github.run_id }}-v1
           path: /tmp/payload
           binary-path: /tmp/actions-cache
 
-      - name: E2E test ./remote/save (bazel-grpc) against bazel-remote
+      - name: Remove payload before bazel-http fallback restore
+        run: rm -rf /tmp/payload
+
+      - name: E2E test ./remote/restore (bazel-http, 8 parallel downloads)
+        id: bazel_http_restore
+        uses: ./remote/restore
+        with:
+          protocol: bazel-http
+          endpoint: http://127.0.0.1:8080
+          prefix: e2e
+          key: bazel-http-${{ github.run_id }}-v2
+          restore-keys: |
+            bazel-http-${{ github.run_id }}-
+          binary-path: /tmp/actions-cache
+
+      - name: Verify bazel-http restored payload
+        run: |
+          test "${{ steps.bazel_http_restore.outputs.cache-restored }}" = "true"
+          for i in $(seq -w 1 16); do
+            grep -q "hello-from-ci-${GITHUB_RUN_ID}-file-${i}" "/tmp/payload/nested/data-${i}.txt"
+          done
+
+      - name: E2E test ./remote/save (bazel-grpc, 8 shards) against bazel-remote
         uses: ./remote/save
         with:
           protocol: bazel-grpc
           endpoint: grpc://127.0.0.1:9092
           prefix: e2e
-          key: bazel-grpc-${{ github.run_id }}
+          key: bazel-grpc-${{ github.run_id }}-v1
           path: /tmp/payload
           binary-path: /tmp/actions-cache
+
+      - name: Remove payload before bazel-grpc fallback restore
+        run: rm -rf /tmp/payload
+
+      - name: E2E test ./remote/restore (bazel-grpc, 8 parallel downloads)
+        id: bazel_grpc_restore
+        uses: ./remote/restore
+        with:
+          protocol: bazel-grpc
+          endpoint: grpc://127.0.0.1:9092
+          prefix: e2e
+          key: bazel-grpc-${{ github.run_id }}-v2
+          restore-keys: |
+            bazel-grpc-${{ github.run_id }}-
+          binary-path: /tmp/actions-cache
+
+      - name: Verify bazel-grpc restored payload
+        run: |
+          test "${{ steps.bazel_grpc_restore.outputs.cache-restored }}" = "true"
+          for i in $(seq -w 1 16); do
+            grep -q "hello-from-ci-${GITHUB_RUN_ID}-file-${i}" "/tmp/payload/nested/data-${i}.txt"
+          done
 
       - name: E2E test ./local single-step action with conditional save=false
         uses: ./local

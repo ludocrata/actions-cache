@@ -14,6 +14,7 @@ require (
 	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/google/uuid v1.6.0
 	github.com/klauspost/compress v1.21.0
+	golang.org/x/sync v0.25.0
 	google.golang.org/api v0.319.0
 	google.golang.org/genproto/googleapis/bytestream v0.0.0-20261221170044-6871568f69e5
 	google.golang.org/grpc v1.86.0
@@ -71,7 +72,6 @@ require (
 	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
-	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/time v0.16.0 // indirect

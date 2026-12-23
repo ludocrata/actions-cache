@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -390,5 +391,87 @@ func TestBazelGRPCProtocolCRUD(t *testing.T) {
 	res, err := backend.Resolve(ctx, store, "rust-1.85-b", []string{"rust-1.85-"})
 	if err != nil || res.ExactMatch || res.MatchedKey != "rust-1.85-a" {
 		t.Fatalf("expected fallback to rust-1.85-a, got %+v err=%v", res, err)
+	}
+}
+
+// TestBazelRemoteHTTPContainerIntegration runs against a real buchgr/bazel-remote-cache container.
+func TestBazelRemoteHTTPContainerIntegration(t *testing.T) {
+	endpoint := os.Getenv("BAZEL_REMOTE_HTTP_ENDPOINT")
+	if endpoint == "" {
+		t.Skip("BAZEL_REMOTE_HTTP_ENDPOINT not set")
+	}
+
+	ctx := context.Background()
+	store, err := New(ctx, Config{
+		Protocol: ProtocolBazelHTTP,
+		Endpoint: endpoint,
+		Prefix:   "ci-bazel-http",
+	})
+	if err != nil {
+		t.Fatalf("New bazel-http store: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	prefix := "emu-bhttp-" + time.Now().UTC().Format("20060102150405.000000") + "-"
+	key := prefix + "v1"
+	payload := []byte("real bazel-remote-cache HTTP integration payload")
+	if err := store.Put(ctx, key, bytes.NewReader(payload), int64(len(payload))); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+
+	res, err := backend.Resolve(ctx, store, prefix+"v2", []string{prefix})
+	if err != nil || res.ExactMatch || res.MatchedKey != key {
+		t.Fatalf("Resolve fallback failed: res=%+v err=%v", res, err)
+	}
+
+	rc, err := store.Get(ctx, res.MatchedKey)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	got, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if string(got) != string(payload) {
+		t.Fatalf("got %q, want %q", got, payload)
+	}
+}
+
+// TestBazelRemoteGRPCContainerIntegration runs against a real buchgr/bazel-remote-cache container.
+func TestBazelRemoteGRPCContainerIntegration(t *testing.T) {
+	endpoint := os.Getenv("BAZEL_REMOTE_GRPC_ENDPOINT")
+	if endpoint == "" {
+		t.Skip("BAZEL_REMOTE_GRPC_ENDPOINT not set")
+	}
+
+	ctx := context.Background()
+	store, err := New(ctx, Config{
+		Protocol: ProtocolBazelGRPC,
+		Endpoint: endpoint,
+		Prefix:   "ci-bazel-grpc",
+	})
+	if err != nil {
+		t.Fatalf("New bazel-grpc store: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	prefix := "emu-bgrpc-" + time.Now().UTC().Format("20060102150405.000000") + "-"
+	key := prefix + "v1"
+	payload := []byte("real bazel-remote-cache gRPC integration payload")
+	if err := store.Put(ctx, key, bytes.NewReader(payload), int64(len(payload))); err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+
+	res, err := backend.Resolve(ctx, store, prefix+"v2", []string{prefix})
+	if err != nil || res.ExactMatch || res.MatchedKey != key {
+		t.Fatalf("Resolve fallback failed: res=%+v err=%v", res, err)
+	}
+
+	rc, err := store.Get(ctx, res.MatchedKey)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	got, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if string(got) != string(payload) {
+		t.Fatalf("got %q, want %q", got, payload)
 	}
 }

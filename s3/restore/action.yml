@@ -52,6 +52,10 @@ inputs:
     description: 'Base directory used to resolve relative paths during extraction.'
     required: false
     default: ''
+  concurrency:
+    description: 'Maximum simultaneous shard downloads and decompressions (default "8").'
+    required: false
+    default: '8'
   lookup-only:
     description: 'Only check whether a cache entry exists without downloading.'
     required: false
@@ -82,6 +86,8 @@ outputs:
     description: 'Primary key passed to the action.'
   cache-restored:
     description: '"true" if any cache entry was matched/restored.'
+  cache-restore-timestamp:
+    description: 'RFC3339Nano UTC timestamp captured immediately after restore completes (pass to save action accessed-since).'
 
 runs:
   using: 'node24'
