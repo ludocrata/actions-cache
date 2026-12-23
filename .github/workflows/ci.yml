@@ -207,7 +207,6 @@ jobs:
           secret-access-key: minioadmin
           key: s3-e2e-${{ github.run_id }}
           path: /tmp/payload
-          save: 'true'
           binary-path: /tmp/actions-cache
 
       - name: E2E ./remote/save (bazel-http, default layout=files SHA-256 CAS)
@@ -267,7 +266,6 @@ jobs:
             bazel-grpc-${{ github.run_id }}-
           path: /tmp/payload
           only-accessed: 'true'
-          save: 'true'
           binary-path: /tmp/actions-cache
 
       - name: Access subset of bazel-grpc files (01..04) and add new file

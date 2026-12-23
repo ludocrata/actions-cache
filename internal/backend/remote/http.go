@@ -287,7 +287,8 @@ func (s *httpStore) Put(ctx context.Context, key string, r io.Reader, size int64
 }
 
 func (s *httpStore) httpPut(ctx context.Context, targetURL string, r io.Reader, size int64, contentType string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, targetURL, r)
+	// Wrap with io.NopCloser so net/http does not close the caller's underlying reader/file.
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, targetURL, io.NopCloser(r))
 	if err != nil {
 		return err
 	}

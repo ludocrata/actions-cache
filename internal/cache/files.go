@@ -343,7 +343,7 @@ func saveFilesLayout(
 				if err != nil {
 					return err
 				}
-				err = store.Put(uCtx, blobKey, f, blob.storedSize)
+				err = store.Put(uCtx, blobKey, io.NopCloser(f), blob.storedSize)
 				closeErr := f.Close()
 				if err != nil {
 					return fmt.Errorf("upload CAS blob %q: %w", blobKey, err)

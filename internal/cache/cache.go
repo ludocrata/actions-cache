@@ -381,7 +381,7 @@ func packAndUpload(
 		return archive.PackStats{}, "", fmt.Errorf("rewind temp archive: %w", err)
 	}
 
-	uploadErr := store.Put(ctx, objectKey, tmp, stats.BytesWritten)
+	uploadErr := store.Put(ctx, objectKey, io.NopCloser(tmp), stats.BytesWritten)
 	closeErr := tmp.Close()
 	if uploadErr != nil {
 		return archive.PackStats{}, "", fmt.Errorf("upload %q: %w", objectKey, uploadErr)

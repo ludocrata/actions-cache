@@ -37,21 +37,17 @@ Each storage variant automatically defaults its `layout` to match that storage e
 Prefers ambient ADC / Workload Identity Federation (`google-github-actions/auth` or GCE/GKE metadata), with optional `credentials-json` / `credentials-file` fallback.
 
 ```yaml
-- name: Cache Go build and modules in GCS (gRPC)
+- name: Cache Go build and modules in GCS
   uses: ludocrata/actions-cache/gcs@v0
   with:
     bucket: my-ci-cache-bucket
     prefix: repos/${{ github.repository }}/go
-    transport: grpc # auto | grpc | https
     path: |
       ~/go/pkg/mod
       ~/.cache/go-build
     key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
     restore-keys: |
       ${{ runner.os }}-go-
-    # Optional: split files across 8 parallel shards (default) and prune unaccessed stale files on save
-    shards: '8'
-    concurrency: '8'
     only-accessed: 'true'
     # Skip uploading cache on PRs (restore-only on PRs, read-write on main)
     save: ${{ github.event_name != 'pull_request' }}
