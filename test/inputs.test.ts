@@ -44,6 +44,7 @@ describe('inputs parsing', () => {
         key: 'linux-go-v1',
         path: '~/.cache/go-build\n~/go/pkg/mod',
         'restore-keys': 'linux-go-\nlinux-',
+        layout: 'files',
         shards: '12',
         concurrency: '6',
         save: 'false',
@@ -53,6 +54,7 @@ describe('inputs parsing', () => {
 
     assert.equal(cfg.backend, 'gcs');
     assert.equal(cfg.save, false);
+    assert.equal(cfg.layout, 'files');
     assert.equal(cfg.shards, 12);
     assert.equal(cfg.concurrency, 6);
     assert.deepEqual(cfg.paths, ['~/.cache/go-build', '~/go/pkg/mod']);

@@ -4,6 +4,7 @@ export type ActionMode = 'main' | 'post' | 'restore' | 'save';
 
 export interface RestoreOutput {
   backend: string;
+  layout?: string;
   cacheHit: boolean;
   matchedKey: string;
   primaryKey: string;
@@ -17,11 +18,13 @@ export interface RestoreOutput {
 
 export interface SaveOutput {
   backend: string;
+  layout?: string;
   saved: boolean;
   skippedReason?: string;
   key: string;
   shards: number;
   filesArchived: number;
+  filesDeduplicated?: number;
   filesPruned?: number;
   accessFilterWarning?: string;
   bytesWritten: number;
@@ -33,6 +36,7 @@ export interface ParsedActionConfig {
   key: string;
   paths: string[];
   restoreKeys: string[];
+  layout: string;
   compression: string;
   shards: number;
   concurrency: number;

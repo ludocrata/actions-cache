@@ -37,13 +37,58 @@ type ResolveResult struct {
 	ExactMatch bool
 }
 
+// BatchExister is an optional interface backends can implement to check existence
+// of many keys in a single round-trip (e.g., Bazel REAPI FindMissingBlobs).
+type BatchExister interface {
+	ExistsBatch(ctx context.Context, keys []string) (map[string]bool, error)
+}
+
 // ShardKeyPrefix marks internal shard objects that should be excluded from
 // restore-keys prefix matching and remote prefix indexes.
 const ShardKeyPrefix = "__shard__/"
 
-// IsInternalKey reports whether key is an internal shard/metadata object.
+// CASKeyPrefix marks content-addressed individual file blobs (__cas__/<comp>/<sha256>/<size>).
+const CASKeyPrefix = "__cas__/"
+
+// IsInternalKey reports whether key is an internal shard or CAS blob object.
 func IsInternalKey(key string) bool {
-	return strings.HasPrefix(key, ShardKeyPrefix)
+	return strings.HasPrefix(key, ShardKeyPrefix) || strings.HasPrefix(key, CASKeyPrefix)
+}
+
+// CASKey constructs the storage key for an individual content-addressed file blob.
+func CASKey(compression, sha256Hex string, storedSize int64) string {
+	return fmt.Sprintf("%s%s/%s/%d", CASKeyPrefix, compression, sha256Hex, storedSize)
+}
+
+// ParseCASKey parses a key produced by CASKey.
+func ParseCASKey(key string) (compression, sha256Hex string, storedSize int64, ok bool) {
+	if !strings.HasPrefix(key, CASKeyPrefix) {
+		return "", "", 0, false
+	}
+	parts := strings.Split(strings.TrimPrefix(key, CASKeyPrefix), "/")
+	if len(parts) != 3 || parts[1] == "" {
+		return "", "", 0, false
+	}
+	var sz int64
+	if _, err := fmt.Sscanf(parts[2], "%d", &sz); err != nil || sz < 0 {
+		return "", "", 0, false
+	}
+	return parts[0], parts[1], sz, true
+}
+
+// DefaultLayoutForBackend returns the optimal storage layout ("blob", "chunked", or "files")
+// for the given backend store name.
+func DefaultLayoutForBackend(storeName string) string {
+	switch {
+	case strings.HasPrefix(storeName, "gcs"), storeName == "s3":
+		return "chunked"
+	case storeName == "remote:bazel-http", storeName == "remote:bazel-grpc", storeName == "local":
+		return "files"
+	case storeName == "remote:http", storeName == "remote:webdav":
+		return "blob"
+	default:
+		return "chunked"
+	}
 }
 
 // Resolve checks for an exact match on primaryKey first, then evaluates restoreKeys in

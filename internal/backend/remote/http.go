@@ -182,6 +182,9 @@ func (s *httpStore) httpIndexPath() string {
 func (s *httpStore) Exists(ctx context.Context, key string) (bool, error) {
 	switch s.proto {
 	case ProtocolBazelHTTP:
+		if _, digest, _, ok := backend.ParseCASKey(key); ok {
+			return s.headExists(ctx, s.objectURL("cas/"+digest))
+		}
 		rec, err := s.getBazelACRecord(ctx, key)
 		if errors.Is(err, backend.ErrNotFound) {
 			return false, nil
@@ -222,11 +225,15 @@ func (s *httpStore) Get(ctx context.Context, key string) (io.ReadCloser, error) 
 	var targetURL string
 	switch s.proto {
 	case ProtocolBazelHTTP:
-		rec, err := s.getBazelACRecord(ctx, key)
-		if err != nil {
-			return nil, err
+		if _, digest, _, ok := backend.ParseCASKey(key); ok {
+			targetURL = s.objectURL("cas/" + digest)
+		} else {
+			rec, err := s.getBazelACRecord(ctx, key)
+			if err != nil {
+				return nil, err
+			}
+			targetURL = s.objectURL("cas/" + rec.Digest)
 		}
-		targetURL = s.objectURL("cas/" + rec.Digest)
 	default:
 		targetURL = s.objectURL(backend.ObjectName(s.prefix, key))
 	}
@@ -255,6 +262,9 @@ func (s *httpStore) Get(ctx context.Context, key string) (io.ReadCloser, error) 
 func (s *httpStore) Put(ctx context.Context, key string, r io.Reader, size int64) error {
 	switch s.proto {
 	case ProtocolBazelHTTP:
+		if _, digest, _, ok := backend.ParseCASKey(key); ok {
+			return s.httpPut(ctx, s.objectURL("cas/"+digest), r, size, "application/octet-stream")
+		}
 		return s.putBazelHTTP(ctx, key, r)
 	case ProtocolWebDAV:
 		if err := s.ensureWebDAVDirs(ctx); err != nil {

@@ -54,6 +54,7 @@ export function parseActionConfig(
   }
 
   const restoreKeys = parseMultiline(getInput('restore-keys'));
+  const layout = getInput('layout').trim() || 'auto';
   const compression = getInput('compression').trim() || 'zstd';
   const shards = parsePositiveInt(getInput('shards'), 8, 'shards');
   const concurrency = parsePositiveInt(getInput('concurrency'), 8, 'concurrency');
@@ -212,6 +213,7 @@ export function parseActionConfig(
     key,
     paths,
     restoreKeys,
+    layout,
     compression,
     shards,
     concurrency,

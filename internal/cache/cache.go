@@ -32,8 +32,42 @@ const (
 	ManifestFormat  = "actions-cache-manifest"
 	ManifestVersion = 1
 
-	maxManifestBytes = 1024 * 1024 // 1 MiB safety bound for JSON manifests
+	maxManifestBytes = 32 * 1024 * 1024 // 32 MiB safety bound for large individual-file manifests
 )
+
+// Layout selects how cached files are stored in the backend.
+type Layout string
+
+const (
+	LayoutAuto    Layout = "auto"
+	LayoutBlob    Layout = "blob"
+	LayoutChunked Layout = "chunked"
+	LayoutFiles   Layout = "files"
+)
+
+// ParseLayout validates and normalizes a storage layout string.
+func ParseLayout(raw string) (Layout, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "auto":
+		return LayoutAuto, nil
+	case "blob":
+		return LayoutBlob, nil
+	case "chunked":
+		return LayoutChunked, nil
+	case "files":
+		return LayoutFiles, nil
+	default:
+		return "", fmt.Errorf("unsupported layout %q (expected auto, blob, chunked, or files)", raw)
+	}
+}
+
+// ResolveLayout resolves LayoutAuto to the optimal layout for storeName.
+func ResolveLayout(layout Layout, storeName string) Layout {
+	if layout == "" || layout == LayoutAuto {
+		return Layout(backend.DefaultLayoutForBackend(storeName))
+	}
+	return layout
+}
 
 // ShardDescriptor records metadata for one independent archive shard.
 type ShardDescriptor struct {
@@ -43,14 +77,18 @@ type ShardDescriptor struct {
 	SHA256 string `json:"sha256"`
 }
 
-// Manifest is written atomically to the primary cache key only after all shards succeed.
+// Manifest is written atomically to the primary cache key only after all shards or CAS blobs succeed.
 type Manifest struct {
-	Format      string            `json:"format"`
-	Version     int               `json:"version"`
-	UploadID    string            `json:"uploadId"`
-	Compression string            `json:"compression"`
-	CreatedAt   time.Time         `json:"createdAt"`
-	Shards      []ShardDescriptor `json:"shards"`
+	Format      string              `json:"format"`
+	Version     int                 `json:"version"`
+	Layout      Layout              `json:"layout,omitempty"`
+	UploadID    string              `json:"uploadId,omitempty"`
+	Compression string              `json:"compression"`
+	CreatedAt   time.Time           `json:"createdAt"`
+	Shards      []ShardDescriptor   `json:"shards,omitempty"`
+	Files       []FileDescriptor    `json:"files,omitempty"`
+	Symlinks    []SymlinkDescriptor `json:"symlinks,omitempty"`
+	Dirs        []DirDescriptor     `json:"dirs,omitempty"`
 }
 
 // SaveOptions configures a cache Save operation.
@@ -58,6 +96,7 @@ type SaveOptions struct {
 	Key           string
 	Patterns      []string
 	WorkingDir    string
+	Layout        Layout
 	Compression   archive.Compression
 	Force         bool
 	Shards        int
@@ -69,11 +108,13 @@ type SaveOptions struct {
 // SaveResult reports the outcome of a Save operation.
 type SaveResult struct {
 	Backend             string `json:"backend"`
+	Layout              string `json:"layout,omitempty"`
 	Saved               bool   `json:"saved"`
 	SkippedReason       string `json:"skippedReason,omitempty"`
 	Key                 string `json:"key"`
 	Shards              int    `json:"shards"`
 	FilesArchived       int    `json:"filesArchived"`
+	FilesDeduplicated   int    `json:"filesDeduplicated,omitempty"`
 	FilesPruned         int    `json:"filesPruned,omitempty"`
 	AccessFilterWarning string `json:"accessFilterWarning,omitempty"`
 	BytesWritten        int64  `json:"bytesWritten"`
@@ -92,6 +133,7 @@ type RestoreOptions struct {
 // RestoreResult reports the outcome of a Restore operation.
 type RestoreResult struct {
 	Backend        string `json:"backend"`
+	Layout         string `json:"layout,omitempty"`
 	CacheHit       bool   `json:"cacheHit"`
 	MatchedKey     string `json:"matchedKey"`
 	PrimaryKey     string `json:"primaryKey"`
@@ -194,12 +236,23 @@ func Save(ctx context.Context, store backend.Store, opts SaveOptions) (SaveResul
 		}
 	}
 
-	groups, err := archive.PartitionEntries(resolvedPaths, shards)
+	effectiveLayout := ResolveLayout(opts.Layout, store.Name())
+
+	if effectiveLayout == LayoutFiles {
+		return saveFilesLayout(ctx, store, opts, absBase, resolvedPaths, comp, concurrency, filesPruned, accessWarning, start)
+	}
+
+	targetShards := shards
+	if effectiveLayout == LayoutBlob {
+		targetShards = 1
+	}
+
+	groups, err := archive.PartitionEntries(resolvedPaths, targetShards)
 	if err != nil {
 		return SaveResult{}, fmt.Errorf("partition cache paths: %w", err)
 	}
 
-	// Fast path: single archive directly at opts.Key when shards==1 or <=1 file.
+	// Single blob directly at opts.Key when layout==blob, shards==1, or <=1 file.
 	if len(groups) == 1 {
 		stats, _, err := packAndUpload(ctx, store, opts.Key, absBase, groups[0], comp)
 		if err != nil {
@@ -207,6 +260,7 @@ func Save(ctx context.Context, store backend.Store, opts SaveOptions) (SaveResul
 		}
 		return SaveResult{
 			Backend:             store.Name(),
+			Layout:              string(LayoutBlob),
 			Saved:               true,
 			Key:                 opts.Key,
 			Shards:              1,
@@ -258,6 +312,7 @@ func Save(ctx context.Context, store backend.Store, opts SaveOptions) (SaveResul
 	manifest := Manifest{
 		Format:      ManifestFormat,
 		Version:     ManifestVersion,
+		Layout:      LayoutChunked,
 		UploadID:    uploadID,
 		Compression: string(comp),
 		CreatedAt:   time.Now().UTC(),
@@ -274,6 +329,7 @@ func Save(ctx context.Context, store backend.Store, opts SaveOptions) (SaveResul
 
 	return SaveResult{
 		Backend:             store.Name(),
+		Layout:              string(LayoutChunked),
 		Saved:               true,
 		Key:                 opts.Key,
 		Shards:              len(descriptors),
@@ -400,18 +456,33 @@ func Restore(ctx context.Context, store backend.Store, opts RestoreOptions) (Res
 			var manifest Manifest
 			if err := json.Unmarshal(raw, &manifest); err == nil &&
 				manifest.Format == ManifestFormat &&
-				manifest.Version == ManifestVersion &&
-				len(manifest.Shards) > 0 {
-				files, extractedBytes, err := restoreShards(ctx, store, manifest, opts.WorkingDir, concurrency)
-				if err != nil {
-					return RestoreResult{}, err
+				manifest.Version == ManifestVersion {
+				if manifest.Layout == LayoutFiles {
+					files, extractedBytes, err := restoreFilesLayout(ctx, store, manifest, opts.WorkingDir, concurrency)
+					if err != nil {
+						return RestoreResult{}, err
+					}
+					out.Layout = string(LayoutFiles)
+					out.Shards = len(manifest.Files)
+					out.FilesExtracted = files
+					out.BytesExtracted = extractedBytes
+					out.RestoredAt = time.Now().UTC().Format(time.RFC3339Nano)
+					out.DurationMs = time.Since(start).Milliseconds()
+					return out, nil
 				}
-				out.Shards = len(manifest.Shards)
-				out.FilesExtracted = files
-				out.BytesExtracted = extractedBytes
-				out.RestoredAt = time.Now().UTC().Format(time.RFC3339Nano)
-				out.DurationMs = time.Since(start).Milliseconds()
-				return out, nil
+				if len(manifest.Shards) > 0 {
+					files, extractedBytes, err := restoreShards(ctx, store, manifest, opts.WorkingDir, concurrency)
+					if err != nil {
+						return RestoreResult{}, err
+					}
+					out.Layout = string(LayoutChunked)
+					out.Shards = len(manifest.Shards)
+					out.FilesExtracted = files
+					out.BytesExtracted = extractedBytes
+					out.RestoredAt = time.Now().UTC().Format(time.RFC3339Nano)
+					out.DurationMs = time.Since(start).Milliseconds()
+					return out, nil
+				}
 			}
 		}
 		// Not our manifest JSON (unlikely edge case): fall through to single-archive unpack.
@@ -419,6 +490,7 @@ func Restore(ctx context.Context, store backend.Store, opts RestoreOptions) (Res
 		if unpackErr != nil {
 			return RestoreResult{}, fmt.Errorf("extract cache key %q: %w", res.MatchedKey, unpackErr)
 		}
+		out.Layout = string(LayoutBlob)
 		out.Shards = 1
 		out.FilesExtracted = stats.FilesExtracted
 		out.BytesExtracted = stats.BytesExtracted
@@ -436,6 +508,7 @@ func Restore(ctx context.Context, store backend.Store, opts RestoreOptions) (Res
 		return RestoreResult{}, fmt.Errorf("close cache stream %q: %w", res.MatchedKey, closeErr)
 	}
 
+	out.Layout = string(LayoutBlob)
 	out.Shards = 1
 	out.FilesExtracted = stats.FilesExtracted
 	out.BytesExtracted = stats.BytesExtracted

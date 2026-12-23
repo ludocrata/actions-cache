@@ -45,7 +45,7 @@ func TestCLISaveRestoreLifecycle(t *testing.T) {
 		}
 	}
 
-	// 1. Save cache (defaults to 8 parallel shards)
+	// 1. Save cache (local backend defaults to "files" individual SHA-256 layout)
 	outStr, err := captureRun(t, func() error {
 		return runSave(ctx, []string{
 			"--backend=local",
@@ -62,8 +62,31 @@ func TestCLISaveRestoreLifecycle(t *testing.T) {
 	if err := json.Unmarshal([]byte(outStr), &saved); err != nil {
 		t.Fatalf("unmarshal SaveResult %q: %v", outStr, err)
 	}
-	if !saved.Saved || saved.FilesArchived != 10 || saved.Shards != 8 {
+	if !saved.Saved || saved.FilesArchived != 10 || saved.Layout != string(cache.LayoutFiles) {
 		t.Fatalf("unexpected SaveResult: %+v", saved)
+	}
+
+	// 1b. Save with explicit --layout=chunked --shards=8
+	outStr, err = captureRun(t, func() error {
+		return runSave(ctx, []string{
+			"--backend=local",
+			"--local-dir=" + cacheDir,
+			"--working-dir=" + workDir,
+			"--layout=chunked",
+			"--shards=8",
+			"--key=linux-chunked-v1",
+			"--path=build",
+		})
+	})
+	if err != nil {
+		t.Fatalf("chunked runSave failed: %v", err)
+	}
+	var savedChunked cache.SaveResult
+	if err := json.Unmarshal([]byte(outStr), &savedChunked); err != nil {
+		t.Fatal(err)
+	}
+	if !savedChunked.Saved || savedChunked.Layout != string(cache.LayoutChunked) || savedChunked.Shards != 8 {
+		t.Fatalf("unexpected chunked SaveResult: %+v", savedChunked)
 	}
 
 	// 2. Duplicate save without --force should skip
@@ -106,8 +129,8 @@ func TestCLISaveRestoreLifecycle(t *testing.T) {
 	if err := json.Unmarshal([]byte(outStr), &restored); err != nil {
 		t.Fatalf("unmarshal RestoreResult %q: %v", outStr, err)
 	}
-	if restored.CacheHit || restored.MatchedKey != "linux-build-v1" || restored.Shards != 8 {
-		t.Fatalf("expected partial 8-shard restore hit on linux-build-v1, got %+v", restored)
+	if restored.CacheHit || restored.MatchedKey != "linux-build-v1" || restored.Layout != string(cache.LayoutFiles) {
+		t.Fatalf("expected partial files-layout restore hit on linux-build-v1, got %+v", restored)
 	}
 
 	for i := range 10 {

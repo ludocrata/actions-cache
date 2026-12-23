@@ -429,6 +429,66 @@ func PackPaths(w io.Writer, absBase string, paths []string, comp Compression) (P
 	return stats, nil
 }
 
+// EntryName encodes fullPath relative to absBase ("rel/...") or root ("abs/...").
+func EntryName(absBase, fullPath string) string {
+	return archiveEntryName(absBase, fullPath)
+}
+
+// ResolveExtractPath validates and resolves an encoded archive entry name into a destination path.
+func ResolveExtractPath(absBase, entryName string) (string, error) {
+	return resolveExtractPath(absBase, entryName)
+}
+
+// CompressReader wraps r with compression according to comp, returning the compressed bytes.
+func CompressBytes(raw []byte, comp Compression) ([]byte, error) {
+	switch comp {
+	case CompressionNone, "":
+		return raw, nil
+	case CompressionZstd:
+		enc, err := zstd.NewWriter(nil)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = enc.Close() }()
+		return enc.EncodeAll(raw, make([]byte, 0, len(raw))), nil
+	case CompressionGzip:
+		var out strings.Builder
+		gz := gzip.NewWriter(&out)
+		if _, err := gz.Write(raw); err != nil {
+			_ = gz.Close()
+			return nil, err
+		}
+		if err := gz.Close(); err != nil {
+			return nil, err
+		}
+		return []byte(out.String()), nil
+	default:
+		return nil, fmt.Errorf("unsupported compression %q", comp)
+	}
+}
+
+// DecompressReader wraps r in a zstd or gzip reader according to comp (or magic bytes if empty).
+func DecompressReader(r io.Reader, comp Compression) (io.Reader, func() error, error) {
+	switch comp {
+	case CompressionNone:
+		return r, func() error { return nil }, nil
+	case CompressionZstd:
+		dec, err := zstd.NewReader(r)
+		if err != nil {
+			return nil, nil, err
+		}
+		return dec, func() error { dec.Close(); return nil }, nil
+	case CompressionGzip:
+		gz, err := gzip.NewReader(r)
+		if err != nil {
+			return nil, nil, err
+		}
+		return gz, gz.Close, nil
+	default:
+		return nil, nil, fmt.Errorf("unsupported compression %q", comp)
+	}
+}
+
 func archiveEntryName(absBase, fullPath string) string {
 	rel, err := filepath.Rel(absBase, fullPath)
 	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

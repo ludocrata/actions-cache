@@ -55,8 +55,12 @@ inputs:
     description: 'Base directory used to resolve relative paths.'
     required: false
     default: ''
+  layout:
+    description: 'Storage layout: "auto" (default — "files" with SHA-256 CAS dedup for bazel-http/bazel-grpc; "blob" for http/webdav), "blob", "chunked", or "files".'
+    required: false
+    default: 'auto'
   compression:
-    description: 'Archive compression algorithm: "zstd" (default), "gzip", or "none".'
+    description: 'Compression algorithm for blobs/chunks/files: "zstd" (default), "gzip", or "none".'
     required: false
     default: 'zstd'
   shards:

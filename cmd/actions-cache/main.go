@@ -264,6 +264,7 @@ func runSave(ctx context.Context, args []string) error {
 
 	var key string
 	var paths stringSliceFlag
+	var layoutStr string
 	var compressionStr string
 	var forceSave bool
 	var shards int
@@ -272,9 +273,10 @@ func runSave(ctx context.Context, args []string) error {
 
 	fs.StringVar(&key, "key", "", "Cache key to save")
 	fs.Var(&paths, "path", "File, directory, or glob pattern to cache (repeatable or newline-separated)")
-	fs.StringVar(&compressionStr, "compression", "zstd", "Archive compression: zstd, gzip, none")
+	fs.StringVar(&layoutStr, "layout", "auto", "Storage layout: auto (backend default), blob, chunked, or files (SHA-256 CAS)")
+	fs.StringVar(&compressionStr, "compression", "zstd", "Archive/file compression: zstd, gzip, none")
 	fs.BoolVar(&forceSave, "force", false, "Overwrite cache entry even if primary key already exists")
-	fs.IntVar(&shards, "shards", cache.DefaultShards, "Number of parallel archive shards (default 8; 1 disables sharding)")
+	fs.IntVar(&shards, "shards", cache.DefaultShards, "Number of parallel archive shards for chunked layout (default 8)")
 	fs.BoolVar(&onlyAccessed, "only-accessed", false, "Save only files accessed or modified at/after --accessed-since (with automatic noatime fallback)")
 	fs.StringVar(&accessedSinceStr, "accessed-since", "", "RFC3339/RFC3339Nano UTC cutoff timestamp for --only-accessed")
 
@@ -282,6 +284,10 @@ func runSave(ctx context.Context, args []string) error {
 		return err
 	}
 
+	layout, err := cache.ParseLayout(layoutStr)
+	if err != nil {
+		return err
+	}
 	comp, err := archive.ParseCompression(compressionStr)
 	if err != nil {
 		return err
@@ -305,6 +311,7 @@ func runSave(ctx context.Context, args []string) error {
 		Key:           key,
 		Patterns:      paths,
 		WorkingDir:    common.workingDir,
+		Layout:        layout,
 		Compression:   comp,
 		Force:         forceSave,
 		Shards:        shards,

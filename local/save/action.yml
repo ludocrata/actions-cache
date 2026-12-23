@@ -23,8 +23,12 @@ inputs:
     description: 'Base directory used to resolve relative paths.'
     required: false
     default: ''
+  layout:
+    description: 'Storage layout: "files" (default for local/NFS/PVC — individual SHA-256 deduplicated compressed files), "chunked" (8 parallel blobs), "blob" (single blob), or "auto".'
+    required: false
+    default: 'files'
   compression:
-    description: 'Archive compression algorithm: "zstd" (default), "gzip", or "none".'
+    description: 'Compression algorithm for blobs/chunks/files: "zstd" (default), "gzip", or "none".'
     required: false
     default: 'zstd'
   shards:

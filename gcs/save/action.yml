@@ -47,8 +47,12 @@ inputs:
     description: 'Base directory used to resolve relative paths.'
     required: false
     default: ''
+  layout:
+    description: 'Storage layout: "chunked" (default for GCS — 8 parallel compressed blobs), "blob" (single compressed blob), "files" (individual SHA-256 compressed files), or "auto".'
+    required: false
+    default: 'chunked'
   compression:
-    description: 'Archive compression algorithm: "zstd" (default), "gzip", or "none".'
+    description: 'Compression algorithm for blobs/chunks/files: "zstd" (default), "gzip", or "none".'
     required: false
     default: 'zstd'
   shards:

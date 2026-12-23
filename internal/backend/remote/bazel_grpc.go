@@ -169,12 +169,18 @@ func (s *bazelGRPCStore) getActionRecord(ctx context.Context, key string) (*repb
 }
 
 func (s *bazelGRPCStore) Exists(ctx context.Context, key string) (bool, error) {
-	blobDigest, err := s.getActionRecord(ctx, key)
-	if err != nil {
-		if err == backend.ErrNotFound {
-			return false, nil
+	var blobDigest *repb.Digest
+	if _, hash, sz, ok := backend.ParseCASKey(key); ok {
+		blobDigest = &repb.Digest{Hash: hash, SizeBytes: sz}
+	} else {
+		var err error
+		blobDigest, err = s.getActionRecord(ctx, key)
+		if err != nil {
+			if err == backend.ErrNotFound {
+				return false, nil
+			}
+			return false, err
 		}
-		return false, err
 	}
 	ctx = s.withMetadata(ctx)
 	resp, err := s.casClient.FindMissingBlobs(ctx, &repb.FindMissingBlobsRequest{
@@ -187,10 +193,72 @@ func (s *bazelGRPCStore) Exists(ctx context.Context, key string) (bool, error) {
 	return len(resp.MissingBlobDigests) == 0, nil
 }
 
+// ExistsBatch implements backend.BatchExister using Bazel REAPI FindMissingBlobs
+// to check hundreds of CAS file blobs in minimal gRPC round-trips.
+func (s *bazelGRPCStore) ExistsBatch(ctx context.Context, keys []string) (map[string]bool, error) {
+	result := make(map[string]bool, len(keys))
+	ctx = s.withMetadata(ctx)
+
+	type pending struct {
+		key    string
+		digest *repb.Digest
+	}
+	var casBatch []pending
+	for _, k := range keys {
+		if _, hash, sz, ok := backend.ParseCASKey(k); ok {
+			casBatch = append(casBatch, pending{
+				key:    k,
+				digest: &repb.Digest{Hash: hash, SizeBytes: sz},
+			})
+			result[k] = true
+		} else {
+			ok, err := s.Exists(ctx, k)
+			if err != nil {
+				return nil, err
+			}
+			result[k] = ok
+		}
+	}
+
+	const batchSize = 500
+	for start := 0; start < len(casBatch); start += batchSize {
+		end := start + batchSize
+		if end > len(casBatch) {
+			end = len(casBatch)
+		}
+		chunk := casBatch[start:end]
+		digests := make([]*repb.Digest, len(chunk))
+		byHash := make(map[string][]string, len(chunk))
+		for i, p := range chunk {
+			digests[i] = p.digest
+			byHash[p.digest.Hash] = append(byHash[p.digest.Hash], p.key)
+		}
+		resp, err := s.casClient.FindMissingBlobs(ctx, &repb.FindMissingBlobsRequest{
+			InstanceName: s.instanceName,
+			BlobDigests:  digests,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("FindMissingBlobs batch: %w", err)
+		}
+		for _, missing := range resp.MissingBlobDigests {
+			for _, k := range byHash[missing.Hash] {
+				result[k] = false
+			}
+		}
+	}
+	return result, nil
+}
+
 func (s *bazelGRPCStore) Get(ctx context.Context, key string) (io.ReadCloser, error) {
-	blobDigest, err := s.getActionRecord(ctx, key)
-	if err != nil {
-		return nil, err
+	var blobDigest *repb.Digest
+	if _, hash, sz, ok := backend.ParseCASKey(key); ok {
+		blobDigest = &repb.Digest{Hash: hash, SizeBytes: sz}
+	} else {
+		var err error
+		blobDigest, err = s.getActionRecord(ctx, key)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	ctx = s.withMetadata(ctx)
@@ -232,6 +300,15 @@ func (s *bazelGRPCStore) Get(ctx context.Context, key string) (io.ReadCloser, er
 }
 
 func (s *bazelGRPCStore) Put(ctx context.Context, key string, r io.Reader, _ int64) error {
+	if _, hash, sz, ok := backend.ParseCASKey(key); ok {
+		data, err := io.ReadAll(r)
+		if err != nil {
+			return fmt.Errorf("read CAS blob %q: %w", key, err)
+		}
+		ctx = s.withMetadata(ctx)
+		return s.writeBlob(ctx, &repb.Digest{Hash: hash, SizeBytes: sz}, data)
+	}
+
 	var buf bytes.Buffer
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(&buf, h), r)

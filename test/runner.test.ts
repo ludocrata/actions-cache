@@ -37,6 +37,7 @@ function createHarness(inputs: Record<string, string>, initialState: Record<stri
           matchedKey: inputs.__mockMatchedKey ?? '',
           primaryKey: inputs.key,
           lookupOnly: inputs['lookup-only'] === 'true',
+          layout: 'chunked',
           shards: 8,
           filesExtracted: 5,
           bytesExtracted: 1024,
@@ -45,6 +46,7 @@ function createHarness(inputs: Record<string, string>, initialState: Record<stri
       }
       return JSON.stringify({
         backend: 'gcs:grpc',
+        layout: inputs.layout || 'chunked',
         saved: true,
         key: inputs.key,
         shards: 8,
@@ -93,6 +95,7 @@ describe('action runner lifecycle', () => {
     assert.equal(h.getFailed(), null);
     assert.equal(h.calls.length, 2);
     assert.equal(h.calls[1]?.args[0], 'save');
+    assert.ok(h.calls[1]?.args.includes('--layout=auto'));
     assert.ok(h.calls[1]?.args.includes('--shards=8'));
     assert.ok(h.calls[1]?.args.includes('--concurrency=8'));
   });

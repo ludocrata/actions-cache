@@ -130,14 +130,16 @@ async function executeRestore(
     deps.saveState(STATE_KEY_RESTORED_AT, restoredAt);
   }
 
-  const shardLabel = result.shards > 1 ? `, ${result.shards} shards` : '';
+  const layoutLabel = result.layout ? `, layout=${result.layout}` : '';
+  const shardLabel =
+    result.layout === 'chunked' && result.shards > 1 ? `, ${result.shards} shards` : '';
   if (result.cacheHit) {
     deps.info(
-      `Cache hit [${result.backend}] for exact key "${result.matchedKey}" (${result.filesExtracted} files, ${result.bytesExtracted} bytes${shardLabel} in ${result.durationMs}ms).`,
+      `Cache hit [${result.backend}] for exact key "${result.matchedKey}" (${result.filesExtracted} files, ${result.bytesExtracted} bytes${layoutLabel}${shardLabel} in ${result.durationMs}ms).`,
     );
   } else if (result.matchedKey) {
     deps.info(
-      `Cache restored [${result.backend}] from fallback key "${result.matchedKey}" (${result.filesExtracted} files, ${result.bytesExtracted} bytes${shardLabel} in ${result.durationMs}ms).`,
+      `Cache restored [${result.backend}] from fallback key "${result.matchedKey}" (${result.filesExtracted} files, ${result.bytesExtracted} bytes${layoutLabel}${shardLabel} in ${result.durationMs}ms).`,
     );
   } else {
     deps.info(`Cache miss [${result.backend}] for key "${cfg.key}" (${result.durationMs}ms).`);
@@ -178,6 +180,7 @@ async function executePostSave(backend: BackendType, deps: RunnerDeps): Promise<
     'save',
     ...cfg.backendArgs,
     `--key=${cfg.key}`,
+    `--layout=${cfg.layout}`,
     `--compression=${cfg.compression}`,
     `--shards=${cfg.shards}`,
     `--concurrency=${cfg.concurrency}`,
@@ -203,10 +206,13 @@ async function executePostSave(backend: BackendType, deps: RunnerDeps): Promise<
     deps.warning(result.accessFilterWarning);
   }
   if (result.saved) {
-    const shardLabel = result.shards > 1 ? `, ${result.shards} shards` : '';
+    const layoutLabel = result.layout ? `, layout=${result.layout}` : '';
+    const shardLabel =
+      result.layout === 'chunked' && result.shards > 1 ? `, ${result.shards} shards` : '';
+    const dedupLabel = result.filesDeduplicated ? `, ${result.filesDeduplicated} deduplicated` : '';
     const prunedLabel = result.filesPruned ? `, pruned ${result.filesPruned} unaccessed` : '';
     deps.info(
-      `Cache saved [${result.backend}] for key "${result.key}" (${result.filesArchived} files, ${result.bytesWritten} bytes${shardLabel}${prunedLabel} in ${result.durationMs}ms).`,
+      `Cache saved [${result.backend}] for key "${result.key}" (${result.filesArchived} files, ${result.bytesWritten} bytes${layoutLabel}${shardLabel}${dedupLabel}${prunedLabel} in ${result.durationMs}ms).`,
     );
   } else {
     deps.info(
@@ -235,6 +241,7 @@ async function executeStandaloneSave(backend: BackendType, deps: RunnerDeps): Pr
     'save',
     ...cfg.backendArgs,
     `--key=${cfg.key}`,
+    `--layout=${cfg.layout}`,
     `--compression=${cfg.compression}`,
     `--shards=${cfg.shards}`,
     `--concurrency=${cfg.concurrency}`,
@@ -260,10 +267,13 @@ async function executeStandaloneSave(backend: BackendType, deps: RunnerDeps): Pr
     deps.warning(result.accessFilterWarning);
   }
   if (result.saved) {
-    const shardLabel = result.shards > 1 ? `, ${result.shards} shards` : '';
+    const layoutLabel = result.layout ? `, layout=${result.layout}` : '';
+    const shardLabel =
+      result.layout === 'chunked' && result.shards > 1 ? `, ${result.shards} shards` : '';
+    const dedupLabel = result.filesDeduplicated ? `, ${result.filesDeduplicated} deduplicated` : '';
     const prunedLabel = result.filesPruned ? `, pruned ${result.filesPruned} unaccessed` : '';
     deps.info(
-      `Cache saved [${result.backend}] for key "${result.key}" (${result.filesArchived} files, ${result.bytesWritten} bytes${shardLabel}${prunedLabel} in ${result.durationMs}ms).`,
+      `Cache saved [${result.backend}] for key "${result.key}" (${result.filesArchived} files, ${result.bytesWritten} bytes${layoutLabel}${shardLabel}${dedupLabel}${prunedLabel} in ${result.durationMs}ms).`,
     );
   } else {
     deps.info(

@@ -16,14 +16,19 @@ This repository uses a **hybrid architecture**:
    - High-throughput **8-way parallel sharded archives** by default (`shards: 8`, `concurrency: 8`): files are size-balanced across 8 independent `tar+zstd` shards (LPT bin-packing), compressed and uploaded simultaneously, and atomically committed via a lightweight JSON manifest at the primary key only after all shards succeed. On restore, all 8 shards download, verify SHA-256, decompress, and extract concurrently directly to disk (with full backward compatibility for single-file archives when `shards: 1` or <=1 file).
    - Also usable as a standalone CLI (`actions-cache restore` / `actions-cache save`).
 
-## Available Sub-Actions
+## Available Sub-Actions & Storage-Tailored Defaults
 
-| Backend | Single-Step (Restore + Post-Save) | Restore Only | Save Only |
-|---|---|---|---|
-| **Google Cloud Storage** (`https`, `grpc`, `auto`) | `ludocrata/actions-cache/gcs@v0` | `ludocrata/actions-cache/gcs/restore@v0` | `ludocrata/actions-cache/gcs/save@v0` |
-| **AWS S3 / S3-Compatible** (MinIO, R2, LocalStack) | `ludocrata/actions-cache/s3@v0` | `ludocrata/actions-cache/s3/restore@v0` | `ludocrata/actions-cache/s3/save@v0` |
-| **Remote Cache** (`http`, `webdav`, `bazel-http`, `bazel-grpc`) | `ludocrata/actions-cache/remote@v0` | `ludocrata/actions-cache/remote/restore@v0` | `ludocrata/actions-cache/remote/save@v0` |
-| **Local / Mounted FS** (NFS, PVC, host volume) | `ludocrata/actions-cache/local@v0` | `ludocrata/actions-cache/local/restore@v0` | `ludocrata/actions-cache/local/save@v0` |
+Each storage variant automatically defaults its `layout` to match that storage engine's strengths, while letting you explicitly override `layout` (`auto` | `blob` | `chunked` | `files`) and `compression` (`zstd` | `gzip` | `none`):
+
+| Backend | Default `layout` | Why | Single-Step | Restore Only | Save Only |
+|---|---|---|---|---|---|
+| **Google Cloud Storage** (`https`, `grpc`, `auto`) | `chunked` (`shards: 8`, `zstd`) | Parallel big-object throughput with low Class A/B op count | `ludocrata/actions-cache/gcs@v0` | `ludocrata/actions-cache/gcs/restore@v0` | `ludocrata/actions-cache/gcs/save@v0` |
+| **AWS S3 / S3-Compatible** (MinIO, R2, LocalStack) | `chunked` (`shards: 8`, `zstd`) | Parallel multipart throughput with low PUT/GET cost | `ludocrata/actions-cache/s3@v0` | `ludocrata/actions-cache/s3/restore@v0` | `ludocrata/actions-cache/s3/save@v0` |
+| **Bazel Remote Cache** (`bazel-http`, `bazel-grpc`) | `files` (`zstd`, SHA-256 CAS) | Native CAS + batched `FindMissingBlobs` dedup (0 bytes uploaded for unchanged files) | `ludocrata/actions-cache/remote@v0` | `ludocrata/actions-cache/remote/restore@v0` | `ludocrata/actions-cache/remote/save@v0` |
+| **Generic HTTP / WebDAV** (`http`, `webdav`) | `blob` (`zstd`) | Single compressed blob avoids request overhead & WebDAV lock contention | `ludocrata/actions-cache/remote@v0` | `ludocrata/actions-cache/remote/restore@v0` | `ludocrata/actions-cache/remote/save@v0` |
+| **Local / Mounted FS** (NFS, PVC, host volume) | `files` (`zstd`, SHA-256 CAS) | Instant `stat` dedup, zero tar repacking of unchanged files | `ludocrata/actions-cache/local@v0` | `ludocrata/actions-cache/local/restore@v0` | `ludocrata/actions-cache/local/save@v0` |
+
+> Restore automatically detects `blob`, `chunked`, and `files` layouts as well as compression (`zstd`, `gzip`, `none`) from the stored payload/manifest.
 
 ## Usage Examples
 
