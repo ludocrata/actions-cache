@@ -102,6 +102,7 @@ describe('inputs parsing', () => {
         'instance-name': 'main',
         'bearer-token': 'tok-123',
         'headers-json': '{"x-api-key":"abc"}',
+        'allow-unauthenticated': 'true',
         tls: 'true',
         key: 'bazel-v1',
         path: 'dist',
@@ -113,6 +114,7 @@ describe('inputs parsing', () => {
     assert.ok(cfg.backendArgs.includes('--remote-endpoint=grpcs://cache.example.com:443'));
     assert.ok(cfg.backendArgs.includes('--remote-instance-name=main'));
     assert.ok(cfg.backendArgs.includes('--remote-tls=true'));
+    assert.ok(cfg.backendArgs.includes('--remote-allow-unauthenticated=true'));
     assert.equal(cfg.secretEnv.ACTIONS_CACHE_REMOTE_BEARER_TOKEN, 'tok-123');
     assert.equal(cfg.secretEnv.ACTIONS_CACHE_REMOTE_HEADERS_JSON, '{"x-api-key":"abc"}');
   });

@@ -38,17 +38,36 @@ type Config struct {
 	Prefix       string
 	InstanceName string // Used by bazel-grpc
 	BearerToken  string
-	Username     string
-	Password     string
-	Headers      map[string]string
-	TLS          *bool // Used by bazel-grpc; nil defaults to true unless endpoint starts with http://
-	Timeout      time.Duration
+	Username             string
+	Password             string
+	Headers              map[string]string
+	AllowUnauthenticated bool  // Must be explicitly set to allow requests without credentials
+	TLS                  *bool // Used by bazel-grpc; nil defaults to true unless endpoint starts with http://
+	Timeout              time.Duration
+}
+
+func hasAuthConfig(cfg Config) bool {
+	if strings.TrimSpace(cfg.BearerToken) != "" {
+		return true
+	}
+	if strings.TrimSpace(cfg.Username) != "" && cfg.Password != "" {
+		return true
+	}
+	for k, v := range cfg.Headers {
+		if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // New constructs a backend.Store for the requested remote protocol.
 func New(ctx context.Context, cfg Config) (backend.Store, error) {
 	if strings.TrimSpace(cfg.Endpoint) == "" {
 		return nil, errors.New("remote backend requires a non-empty endpoint")
+	}
+	if !hasAuthConfig(cfg) && !cfg.AllowUnauthenticated {
+		return nil, errors.New("remote backend requires authentication by default (provide bearer-token, username/password, or auth headers-json, or explicitly set allow-unauthenticated=true)")
 	}
 
 	proto := Protocol(strings.ToLower(strings.TrimSpace(string(cfg.Protocol))))

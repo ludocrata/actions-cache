@@ -106,7 +106,7 @@ jobs:
             buchgr/bazel-remote-cache:latest --max_size=1 --dir=/data
 
           docker run -d --name webdav-emu -p 8081:8081 \
-            rclone/rclone:latest serve webdav /tmp --addr :8081
+            rclone/rclone:latest serve webdav /tmp --addr :8081 --user davuser --pass davpass
 
           echo "S3_EMU_URL=http://127.0.0.1:19000" >> "$GITHUB_ENV"
 
@@ -132,7 +132,7 @@ jobs:
           done
 
           for i in $(seq 1 30); do
-            if curl -sf -o /dev/null http://127.0.0.1:8081/; then break; fi
+            if curl -sf -u davuser:davpass -o /dev/null http://127.0.0.1:8081/; then break; fi
             sleep 1
           done
 
@@ -209,12 +209,20 @@ jobs:
           path: /tmp/payload
           binary-path: /tmp/actions-cache
 
-      - name: E2E ./remote/save (bazel-http, default layout=files SHA-256 CAS)
+      - name: Verify remote backend rejects unauthenticated access by default
+        run: |
+          if /tmp/actions-cache restore --backend=remote --remote-protocol=bazel-http --remote-endpoint=http://127.0.0.1:8080 --key=unauth-check 2>/dev/null; then
+            echo "::error::Expected remote backend to reject unauthenticated access by default"
+            exit 1
+          fi
+
+      - name: E2E ./remote/save (bazel-http, default layout=files SHA-256 CAS, opt-in unauthenticated)
         uses: ./remote/save
         with:
           protocol: bazel-http
           endpoint: http://127.0.0.1:8080
           prefix: e2e
+          allow-unauthenticated: 'true'
           key: bazel-http-${{ github.run_id }}-v1
           path: /tmp/payload
           binary-path: /tmp/actions-cache
@@ -229,6 +237,7 @@ jobs:
           protocol: bazel-http
           endpoint: http://127.0.0.1:8080
           prefix: e2e
+          allow-unauthenticated: 'true'
           key: bazel-http-${{ github.run_id }}-v2
           restore-keys: |
             bazel-http-${{ github.run_id }}-
@@ -241,12 +250,13 @@ jobs:
             grep -q "hello-from-ci-${GITHUB_RUN_ID}-file-${i}" "/tmp/payload/nested/data-${i}.txt"
           done
 
-      - name: E2E ./remote/save (bazel-grpc, default layout=files SHA-256 CAS)
+      - name: E2E ./remote/save (bazel-grpc, default layout=files SHA-256 CAS, opt-in unauthenticated)
         uses: ./remote/save
         with:
           protocol: bazel-grpc
           endpoint: grpc://127.0.0.1:9092
           prefix: e2e
+          allow-unauthenticated: 'true'
           key: bazel-grpc-${{ github.run_id }}-v1
           path: /tmp/payload
           binary-path: /tmp/actions-cache
@@ -261,6 +271,7 @@ jobs:
           protocol: bazel-grpc
           endpoint: grpc://127.0.0.1:9092
           prefix: e2e
+          allow-unauthenticated: 'true'
           key: bazel-grpc-${{ github.run_id }}-v2
           restore-keys: |
             bazel-grpc-${{ github.run_id }}-
@@ -276,23 +287,27 @@ jobs:
           done
           echo "fresh-grpc-file" > /tmp/payload/nested/fresh.txt
 
-      - name: E2E ./remote/save (webdav, default layout=blob) against real WebDAV container
+      - name: E2E ./remote/save (authenticated webdav, default layout=blob) against real WebDAV container
         uses: ./remote/save
         with:
           protocol: webdav
           endpoint: http://127.0.0.1:8081
           prefix: e2e-dav
+          username: davuser
+          password: davpass
           key: webdav-${{ github.run_id }}-v1
           path: /tmp/payload
           binary-path: /tmp/actions-cache
 
-      - name: Restore from WebDAV container via PROPFIND restore-keys
+      - name: Restore from authenticated WebDAV container via PROPFIND restore-keys
         id: webdav_restore
         uses: ./remote/restore
         with:
           protocol: webdav
           endpoint: http://127.0.0.1:8081
           prefix: e2e-dav
+          username: davuser
+          password: davpass
           key: webdav-${{ github.run_id }}-v2
           restore-keys: |
             webdav-${{ github.run_id }}-

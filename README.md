@@ -73,6 +73,8 @@ Prefers ambient OIDC / IAM roles (`aws-actions/configure-aws-credentials` or EC2
 
 ### 3. Remote Cache (HTTP, WebDAV, Bazel HTTP, Bazel gRPC)
 
+Authentication is **required by default** (`bearer-token`, `username` + `password`, or `headers-json`). For trusted internal/private-network caches without auth, explicitly set `allow-unauthenticated: 'true'`.
+
 ```yaml
 - name: Cache build artifacts in Bazel Remote Cache (gRPC)
   uses: ludocrata/actions-cache/remote@v0

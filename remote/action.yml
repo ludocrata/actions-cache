@@ -34,9 +34,13 @@ inputs:
     required: false
     default: ''
   headers-json:
-    description: 'Optional JSON object of additional HTTP headers or gRPC metadata.'
+    description: 'Optional JSON object of additional HTTP headers or gRPC metadata (e.g. API key headers).'
     required: false
     default: ''
+  allow-unauthenticated:
+    description: 'Explicitly allow unauthenticated requests to the remote cache (authentication is required by default).'
+    required: false
+    default: 'false'
   tls:
     description: 'TLS mode for bazel-grpc: "auto", "true", or "false".'
     required: false

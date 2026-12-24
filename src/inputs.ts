@@ -178,6 +178,10 @@ export function parseActionConfig(
         backendArgs.push(`--remote-tls=${tls}`);
       }
 
+      if (parseBoolean(getInput('allow-unauthenticated'), false)) {
+        backendArgs.push('--remote-allow-unauthenticated=true');
+      }
+
       const bearerToken = getInput('bearer-token').trim();
       if (bearerToken) {
         secretEnv.ACTIONS_CACHE_REMOTE_BEARER_TOKEN = bearerToken;

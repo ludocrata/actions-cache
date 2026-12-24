@@ -22,6 +22,40 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+func TestRemoteRequiresAuthByDefault(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		proto    Protocol
+		endpoint string
+	}{
+		{ProtocolHTTP, "https://cache.example.com"},
+		{ProtocolWebDAV, "https://dav.example.com"},
+		{ProtocolBazelHTTP, "https://bazel.example.com"},
+		{ProtocolBazelGRPC, "grpcs://bazel.example.com:443"},
+	}
+	for _, tc := range cases {
+		if _, err := New(ctx, Config{Protocol: tc.proto, Endpoint: tc.endpoint}); err == nil {
+			t.Fatalf("expected %s without auth or allow-unauthenticated to fail", tc.proto)
+		}
+		// Succeeds with explicit allow-unauthenticated opt-in
+		s, err := New(ctx, Config{Protocol: tc.proto, Endpoint: tc.endpoint, AllowUnauthenticated: true})
+		if err != nil {
+			t.Fatalf("expected %s with AllowUnauthenticated=true to succeed: %v", tc.proto, err)
+		}
+		_ = s.Close()
+		// Succeeds with custom API-key header
+		s2, err := New(ctx, Config{
+			Protocol: tc.proto,
+			Endpoint: tc.endpoint,
+			Headers:  map[string]string{"x-api-key": "secret"},
+		})
+		if err != nil {
+			t.Fatalf("expected %s with auth header to succeed: %v", tc.proto, err)
+		}
+		_ = s2.Close()
+	}
+}
+
 func TestHTTPProtocolCRUDAndPrefixResolve(t *testing.T) {
 	var mu sync.Mutex
 	objects := make(map[string][]byte)
@@ -147,6 +181,8 @@ func TestWebDAVProtocolCRUDAndPropfind(t *testing.T) {
 		Protocol: ProtocolWebDAV,
 		Endpoint: srv.URL,
 		Prefix:   "dav/caches",
+		Username: "davuser",
+		Password: "davpassword",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -219,9 +255,10 @@ func TestBazelHTTPProtocolCRUDAndDedup(t *testing.T) {
 
 	ctx := context.Background()
 	store, err := New(ctx, Config{
-		Protocol: ProtocolBazelHTTP,
-		Endpoint: srv.URL,
-		Prefix:   "repo-a",
+		Protocol:             ProtocolBazelHTTP,
+		Endpoint:             srv.URL,
+		Prefix:               "repo-a",
+		AllowUnauthenticated: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -358,10 +395,11 @@ func TestBazelGRPCProtocolCRUD(t *testing.T) {
 
 	ctx := context.Background()
 	store, err := New(ctx, Config{
-		Protocol:     ProtocolBazelGRPC,
-		Endpoint:     "grpc://" + lis.Addr().String(),
-		InstanceName: "main",
-		Prefix:       "ci",
+		Protocol:             ProtocolBazelGRPC,
+		Endpoint:             "grpc://" + lis.Addr().String(),
+		InstanceName:         "main",
+		Prefix:               "ci",
+		AllowUnauthenticated: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -403,9 +441,10 @@ func TestBazelRemoteHTTPContainerIntegration(t *testing.T) {
 
 	ctx := context.Background()
 	store, err := New(ctx, Config{
-		Protocol: ProtocolBazelHTTP,
-		Endpoint: endpoint,
-		Prefix:   "ci-bazel-http",
+		Protocol:             ProtocolBazelHTTP,
+		Endpoint:             endpoint,
+		Prefix:               "ci-bazel-http",
+		AllowUnauthenticated: true,
 	})
 	if err != nil {
 		t.Fatalf("New bazel-http store: %v", err)
@@ -444,9 +483,10 @@ func TestBazelRemoteGRPCContainerIntegration(t *testing.T) {
 
 	ctx := context.Background()
 	store, err := New(ctx, Config{
-		Protocol: ProtocolBazelGRPC,
-		Endpoint: endpoint,
-		Prefix:   "ci-bazel-grpc",
+		Protocol:             ProtocolBazelGRPC,
+		Endpoint:             endpoint,
+		Prefix:               "ci-bazel-grpc",
+		AllowUnauthenticated: true,
 	})
 	if err != nil {
 		t.Fatalf("New bazel-grpc store: %v", err)

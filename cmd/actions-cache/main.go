@@ -64,9 +64,10 @@ type commonFlags struct {
 	remoteInstanceName string
 	remoteBearerToken  string
 	remoteUsername     string
-	remotePassword     string
-	remoteHeadersJSON  string
-	remoteTLS          string // "auto", "true", "false"
+	remotePassword             string
+	remoteHeadersJSON          string
+	remoteAllowUnauthenticated bool
+	remoteTLS                  string // "auto", "true", "false"
 
 	// Local
 	localDir    string
@@ -105,6 +106,7 @@ func registerCommonFlags(fs *flag.FlagSet, c *commonFlags) {
 	fs.StringVar(&c.remoteUsername, "remote-username", "", "Optional HTTP Basic username")
 	fs.StringVar(&c.remotePassword, "remote-password", "", "Optional HTTP Basic password")
 	fs.StringVar(&c.remoteHeadersJSON, "remote-headers-json", "", "Optional JSON object of extra HTTP/gRPC headers")
+	fs.BoolVar(&c.remoteAllowUnauthenticated, "remote-allow-unauthenticated", false, "Explicitly allow unauthenticated requests to remote cache (disabled by default)")
 	fs.StringVar(&c.remoteTLS, "remote-tls", "auto", "Enable TLS for bazel-grpc: auto, true, false")
 
 	// Local flags
@@ -181,15 +183,16 @@ func openStore(ctx context.Context, c commonFlags) (backend.Store, error) {
 			tlsOpt = &v
 		}
 		return remote.New(ctx, remote.Config{
-			Protocol:     remote.Protocol(c.remoteProtocol),
-			Endpoint:     c.remoteEndpoint,
-			Prefix:       c.prefix,
-			InstanceName: c.remoteInstanceName,
-			BearerToken:  token,
-			Username:     c.remoteUsername,
-			Password:     password,
-			Headers:      headers,
-			TLS:          tlsOpt,
+			Protocol:             remote.Protocol(c.remoteProtocol),
+			Endpoint:             c.remoteEndpoint,
+			Prefix:               c.prefix,
+			InstanceName:         c.remoteInstanceName,
+			BearerToken:          token,
+			Username:             c.remoteUsername,
+			Password:             password,
+			Headers:              headers,
+			AllowUnauthenticated: c.remoteAllowUnauthenticated,
+			TLS:                  tlsOpt,
 		})
 	case "local":
 		var maxAge time.Duration
